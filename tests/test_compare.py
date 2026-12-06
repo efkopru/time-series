@@ -899,6 +899,7 @@ NOT_KNOWN = (
     ("manifest", "cause"),
     [
         ("not listing one file", NOT_KNOWN),
+        ("not listing the archive's file", NOT_KNOWN),
         ("missing", NOT_KNOWN),
         ("not JSON", NOT_KNOWN),
         # A file that is known to have changed is named, whatever is not known of another.
@@ -912,13 +913,14 @@ NOT_KNOWN = (
 def test_revised_days_are_not_put_down_to_eia_or_ercot_alone_when_the_manifest_cannot_tell(
     sources, manifest, cause
 ):
-    put_in_data_raw(
-        {
-            ERCOT_2026: ERCOT_ENTRY | AS_FETCHED,
-            eia_file("2025_Jul_Dec"): EIA_ENTRY | AS_FETCHED,
-            eia_file("2026_Jan_Jun"): None,  # not in the manifest: put there by hand, say
-        }
-    )
+    entries = {
+        ERCOT_2026: ERCOT_ENTRY | AS_FETCHED,
+        eia_file("2025_Jul_Dec"): EIA_ENTRY | AS_FETCHED,
+        eia_file("2026_Jan_Jun"): None,  # not in the manifest: put there by hand, say
+    }
+    if manifest == "not listing the archive's file":  # every one of EIA's files listed
+        entries |= {ERCOT_2026: None, eia_file("2026_Jan_Jun"): EIA_ENTRY | AS_FETCHED}
+    put_in_data_raw(entries)
     if manifest == "missing":
         config.MANIFEST_JSON.unlink()
     elif manifest == "not JSON":
@@ -935,6 +937,24 @@ def test_revised_days_are_not_put_down_to_eia_or_ercot_alone_when_the_manifest_c
         "revised data: 1 day with other paired hours or another ratio (by month: 2026-05 1): "
         + cause
     ]
+
+
+def test_a_file_recorded_without_a_date_is_still_known_to_be_as_fetched(sources):
+    # Its size and its hash are what tell whether it changed; the date only dates it.
+    put_in_data_raw(
+        {
+            ERCOT_2026: ERCOT_ENTRY | AS_FETCHED,
+            eia_file("2025_Jul_Dec"): EIA_ENTRY | AS_FETCHED,
+            eia_file("2026_Jan_Jun"): AS_FETCHED,
+        }
+    )
+    sources.set_ratio("2026-05-20", "1.001000")
+    _, lines = run()
+    assert lines[1].endswith(f"; no fetched_at_utc recorded for {eia_file('2026_Jan_Jun')}")
+    assert lines[3] == (
+        "revised data: 1 day with other paired hours or another ratio (by month: 2026-05 1): EIA "
+        "or ERCOT revised their data"
+    )
 
 
 # The line on the days that keep their inputs and their eligibility and have another usual
@@ -2270,8 +2290,22 @@ def test_a_first_copy_that_cannot_take_its_name_is_to_be_renamed_and_nothing_del
         "overwrite that copy: it stops and says so."
     )
     assert previous_files() == {f"{TABLE}.partial": replaced[TABLE], FLAGS: replaced[FLAGS]}
+
+    # A later write stops at that copy, as the message says, and has no kept file of that
+    # name to speak of either.
+    sources.set_ratio("2026-05-21", "1.040000")
+    before = reference_files(), previous_files()
+    message, _ = refused(write=True)
+    assert message == (
+        f"data/reference_previous/{TABLE}.partial is left from an earlier write, and it may be "
+        f"the only copy of {TABLE} as it was before that write. Rename it to {TABLE} in that "
+        "folder, or delete it; then run `uv run dfwload compare --write` again. reference/ and "
+        "data/reference_previous/ are unchanged."
+    )
+    assert (reference_files(), previous_files()) == before
+
     folder = config.REFERENCE_PREVIOUS_DIR
-    os.replace(folder / f"{TABLE}.partial", folder / TABLE)  # what the message says to do
+    os.replace(folder / f"{TABLE}.partial", folder / TABLE)  # what the messages say to do
     assert previous_files() == replaced
 
 
@@ -3140,6 +3174,18 @@ def test_causes_of_two_kinds_are_each_found_for_the_days_in_their_reach(sources)
     assert on_usual_levels(lines) == [
         KNOCK_ON.format(days=f"{len(knock_on)} days from 2026-01-02 to {END}")
     ]
+
+
+def test_causes_of_two_kinds_in_the_other_date_order_are_each_found_too(sources):
+    # New days before the start of the table, and a revised day after them: the kinds come
+    # in the other date order than in the test above.
+    series_over(sources, "2026-02-01", "2026-05-31")
+    assert run(write=True, force=True)[0].written
+    series_over(sources, "2026-01-01", "2026-05-31")
+    sources.set_ratio("2026-04-20", "0.999000")
+    outcome, lines = run()
+    assert outcome.new_days and outcome.revised_days == (day("2026-04-20"),)
+    assert on_usual_levels(lines) == [KNOCK_ON.format(days="98 days from 2026-02-01 to 2026-05-10")]
 
 
 def test_the_line_of_a_day_without_a_cause_is_counted_in_the_file_as_it_is(sources):
