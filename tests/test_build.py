@@ -148,8 +148,15 @@ def test_the_flags_file_in_the_repository_reads_cleanly():
     # Every row says what was measured and where the evidence is.
     assert (windows[["note", "source"]] != "").all(axis=None)
     uri = windows[windows["quality"] == "load_shed"].iloc[0]  # the February 2021 outages
-    assert uri["start_local"] == pd.Timestamp("2021-02-15 01:00")
-    assert uri["end_local"] == pd.Timestamp("2021-02-19 11:00")
+    span = (uri["start_local"], uri["end_local"])
+    assert span == (pd.Timestamp("2021-02-15 01:00"), pd.Timestamp("2021-02-19 11:00")), (
+        f"{config.QUALITY_FLAGS_CSV.name}: the first load_shed row runs from "
+        f"{span[0]:%Y-%m-%d %H:%M} to {span[1]:%Y-%m-%d %H:%M}, not from 2021-02-15 01:00 to "
+        "2021-02-19 11:00, the outages of February 2021 as shipped, which this test pins. Their "
+        "hours are load_shed: a window with another code starts where they end, as the suspect "
+        "row of 19 February 2021 does. To change the outages row all the same, change these two "
+        "times in this test with it."
+    )
 
 
 OUTAGES = "2021-02-15 01:00,2021-02-19 11:00,load_shed,rotating outages,ERCOT"
@@ -161,8 +168,20 @@ LATER = "2023-02-06 23:00,2023-02-07 00:00,suspect,wrong in the archive,ERCOT"
     [
         ([OUTAGES, LATER, "2019-08-10 00:00,2019-08-11 00:00,suspect,added at the end,me"], 4),
         ([OUTAGES, "2021-02-16 00:00,2021-02-16 01:00,suspect,an hour of it,me", LATER], 3),
+        # The line of the file, as a text editor counts it: blank lines count, and so does
+        # each line of a note that runs over two.
+        ([OUTAGES, LATER, "", "2019-08-10 00:00,2019-08-11 00:00,suspect,after a gap,me"], 5),
+        (
+            [
+                OUTAGES,
+                '2022-01-01 00:00,2022-01-02 00:00,suspect,"a note\nover two lines",me',
+                LATER,
+                "2019-08-10 00:00,2019-08-11 00:00,suspect,added at the end,me",
+            ],
+            6,
+        ),
     ],
-    ids=["added at the end", "inside the row above"],
+    ids=["added at the end", "inside the row above", "after a blank line", "after a long note"],
 )
 def test_a_row_out_of_place_in_the_flags_file_is_named_by_its_line(
     tmp_path, monkeypatch, rows, line
@@ -179,6 +198,32 @@ def test_a_row_out_of_place_in_the_flags_file_is_named_by_its_line(
         f"load_quality_flags.csv: the row on line {line} starts before the row above it ends. "
         "Put each row where its start belongs, in time order, and let no row cover part of "
         "another: shorten or split the earlier one instead."
+    )
+
+
+def test_the_outages_of_february_2021_split_around_an_hour_are_named_as_pinned(
+    tmp_path, monkeypatch
+):
+    # What the message above leads to for an hour inside the outages: the rows are then in
+    # time order, and the test says that it pins the outages row as shipped.
+    path = tmp_path / "load_quality_flags.csv"
+    rows = [
+        "start_local,end_local,quality,note,source",
+        "2021-02-15 01:00,2021-02-16 00:00,load_shed,rotating outages,ERCOT",
+        "2021-02-16 00:00,2021-02-16 01:00,suspect,an hour of it,me",
+        "2021-02-16 01:00,2021-02-19 11:00,load_shed,rotating outages,ERCOT",
+        LATER,
+    ]
+    path.write_text("".join(f"{row}\n" for row in rows), encoding="utf-8")
+    monkeypatch.setattr(config, "QUALITY_FLAGS_CSV", path)
+    with pytest.raises(AssertionError) as failure:
+        test_the_flags_file_in_the_repository_reads_cleanly()
+    assert str(failure.value).partition("\n")[0] == (
+        "load_quality_flags.csv: the first load_shed row runs from 2021-02-15 01:00 to "
+        "2021-02-16 00:00, not from 2021-02-15 01:00 to 2021-02-19 11:00, the outages of "
+        "February 2021 as shipped, which this test pins. Their hours are load_shed: a window "
+        "with another code starts where they end, as the suspect row of 19 February 2021 does. "
+        "To change the outages row all the same, change these two times in this test with it."
     )
 
 

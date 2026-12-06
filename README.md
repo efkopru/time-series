@@ -35,15 +35,15 @@ uv sync
 
 A fresh copy has no data: the `data` folder is not in version control. The notebook needs the data,
 so get it before you open the notebook; the next section says how (about 5 minutes; read ERCOT's
-terms first). The tests run either way: with the data, 862 tests pass and 1 is skipped until EIA's
-files are in `data/raw/eia` too (then all 863 pass); without `data/processed`, 807 pass and 56 are
+terms first). The tests run either way: with the data, 868 tests pass and 1 is skipped until EIA's
+files are in `data/raw/eia` too (then all 869 pass); without `data/processed`, 813 pass and 56 are
 skipped.
 
 ```powershell
 uv run pytest
 ```
 
-This takes about a minute on the machine the project was built on. The tests that check the
+This takes a minute or two on the machine the project was built on. The tests that check the
 processed data files are skipped until `data/processed` exists, and so are those that need years a
 partial build left out. The tests of the rule behind `sources_disagree` read only `reference/`, so
 they always run; the one that checks the daily table against EIA's own files runs once
@@ -226,7 +226,9 @@ interruption leaves the old copy of a year or the new one, never half a file. In
 between moving in a file under a new name and deleting the copy it replaces, both can be left;
 the build then refuses that year's folder by name, and `compare` one of EIA's half-year folders.
 The first save of a half-year can also leave its folder empty, which `compare` names as well. Either
-way, the same download command, run again, leaves the one copy that the folder should hold.
+way, the same download command, run again, leaves the one copy that the folder should hold, unless
+the copy it replaced had been put there by hand: then both stay, and the one to delete is the one
+that `data/raw/manifest.json` does not list.
 
 `build` prints ``interrupted; run `uv run dfwload build` again before using data/processed.`` It
 writes the four tables under temporary names and moves them into place only after all four are

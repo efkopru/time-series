@@ -1703,12 +1703,18 @@ def _write(texts: dict[Path, str], *, command: str, log: Callable[[str], None]) 
                     # Left by an earlier write whose copy could not take its name (see
                     # _keep_previous), and maybe all there is of the file as it was before
                     # that write: not for this one to overwrite, or to delete if it stops.
+                    # A copy of a first write has no file of that name beside it.
+                    instead = (
+                        ", in place of the file of that name"
+                        if (folder / path.name).exists()
+                        else ""
+                    )
                     raise CompareError(
                         f"data/reference_previous/{copy.name} is left from an earlier write, "
                         f"and it may be the only copy of {path.name} as it was before that "
-                        f"write. Rename it to {path.name} in that folder, in place of the file "
-                        f"of that name, or delete it; then run `{command}` again. reference/ "
-                        "and data/reference_previous/ are unchanged."
+                        f"write. Rename it to {path.name} in that folder{instead}, or delete it; "
+                        f"then run `{command}` again. reference/ and data/reference_previous/ "
+                        "are unchanged."
                     )
                 staged[path] = copy
                 if not leftover:
