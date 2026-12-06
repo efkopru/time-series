@@ -1,0 +1,2 @@
+# Keep the reference tables with LF line ends in every checkout, as they were written.
+reference/*.csv text eol=lf

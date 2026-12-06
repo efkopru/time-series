@@ -1,0 +1,55 @@
+[project]
+name = "dfwload"
+version = "0.1.0"
+description = "Practice project: forecasting hourly electricity demand for the Dallas-Fort Worth area (ERCOT North Central weather zone)"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    # data handling
+    "pandas>=3.1",
+    "numpy>=2.0.2",
+    "pyarrow>=26",
+    "python-calamine>=0.10",  # reads ERCOT's .xls and .xlsx archives
+    "requests>=2.34",
+    "urllib3>=2",  # requests' HTTP layer: EIA's gzip files are read from it as sent
+    "tzdata>=2026.1",  # Windows has no system time-zone database
+    "holidays>=0.110",  # not imported by dfwload: for the learner's calendar features
+    # modelling (for the exercises)
+    "statsmodels>=0.15",
+    "scikit-learn>=1.9",
+    "lightgbm>=4.7",
+    # notebooks and plots
+    "matplotlib>=3.11",
+    "jupyterlab>=4.6",
+    "ipykernel>=7.4",
+]
+
+[project.scripts]
+dfwload = "dfwload.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2",
+    "ruff>=0.17",
+    # imported by no module or test: they build and re-execute notebooks/01_starter.ipynb
+    "nbformat>=5.11",
+    "nbconvert>=7.16",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dfwload"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
