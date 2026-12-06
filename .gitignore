@@ -1,0 +1,13 @@
+# downloaded and derived data (rebuild with: uv run dfwload download; uv run dfwload build)
+data/
+
+# environments and caches
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# personal Claude Code settings for this folder
+.claude/settings.local.json

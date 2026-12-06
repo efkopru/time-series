@@ -1,0 +1,167 @@
+"""Command line for the data pipeline.
+
+    uv run dfwload download [--years 2012-2026] [--only ercot|weather|census|eia] [--force]
+    uv run dfwload build
+    uv run dfwload compare [--from-table] [--write [--force]]
+
+`download` fills data/raw from the sources and `build` turns data/raw into the
+parquet files in data/processed. They are separate steps on purpose: the build
+is quick and can be repeated at will without asking anyone's server for
+anything. EIA's files are fetched only when named (`--only eia`), because the
+build does not read them.
+
+`compare` works out the comparison behind the quality code sources_disagree
+again, from data/raw (or, with --from-table, from the daily table's own ratio
+column), and says how it differs from the two files in reference/. It contacts
+no site either, and changes nothing unless --write is given.
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import re
+import sys
+from collections.abc import Sequence
+from datetime import UTC, datetime
+
+from dfwload import build, compare, config, download, eia, ercot, population, weather
+
+# Every way the pipeline says "this input is not what I expected". Each carries
+# a message meant to be read, so the command prints it instead of a traceback.
+_EXPECTED_ERRORS = (
+    download.DownloadError,
+    build.BuildError,
+    ercot.ArchiveError,
+    weather.WeatherError,
+    population.PopulationError,
+    eia.EIAError,
+    compare.CompareError,
+)
+# What Ctrl+C leaves behind, and so what to do next, depends on the command.
+_INTERRUPTED = {
+    "download": "interrupted; every file saved so far is kept. Run the same command again "
+    "to fetch the rest.",
+    "build": "interrupted; run `uv run dfwload build` again before using data/processed.",
+    "compare": "interrupted; nothing was written.",
+}
+# A write replaces both reference files or neither (see compare._write).
+_INTERRUPTED_WRITE = (
+    "interrupted; the two reference files were either both replaced or both left as they "
+    "were. Run `uv run dfwload compare{}` to see which."
+)
+# Control characters other than tab and newline. A message can quote what a server
+# sent, and printed raw such characters could act on the terminal (move the cursor,
+# clear the screen, retitle the window).
+_CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run one command and return the exit code: 0 done, 1 a reported problem, 130 Ctrl+C."""
+    # A redirected stdout on Windows uses the ANSI code page, which lacks many characters
+    # (a folder name can hold any of them): show those escaped instead of crashing midway.
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="backslashreplace")
+    parser, compare_parser = _parser()
+    args = parser.parse_args(argv)
+    if args.command == "compare" and args.force and not args.write:
+        # Reported by the parser of `compare`, so that the usage line above the error is
+        # that command's, with --write in it, and not the one of the three commands.
+        compare_parser.error(
+            "--force goes with --write, to write a table shorter than the current one"
+        )
+    try:
+        if args.command == "download":
+            years = args.years or range(config.FIRST_YEAR, _current_year() + 1)
+            download.download_all(years, only=args.only, force=args.force)
+        elif args.command == "build":
+            build.build_all()
+        elif args.command == "compare":
+            compare.compare(from_table=args.from_table, write=args.write, force=args.force)
+    except _EXPECTED_ERRORS as exc:
+        print(_CONTROL_CHARACTERS.sub("", f"error: {exc}"), file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        if args.command == "compare" and args.write:
+            message = _INTERRUPTED_WRITE.format(" --from-table" if args.from_table else "")
+        else:
+            message = _INTERRUPTED[args.command]
+        print(message, file=sys.stderr)
+        return 130
+    return 0
+
+
+def _parser() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser]:
+    """The parser of the command line, and that of `compare` for an error in its options."""
+    parser = argparse.ArgumentParser(
+        prog="dfwload", description="Download and build the Dallas-Fort Worth hourly load dataset."
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    get = commands.add_parser("download", help="fetch the raw files into data/raw")
+    get.add_argument(
+        "--years",
+        type=_years,
+        metavar="FIRST-LAST",
+        help=f"years to fetch, such as 2015-2020 or 2026 (default: {config.FIRST_YEAR} to now)",
+    )
+    get.add_argument(
+        "--only",
+        choices=download.SOURCES,
+        help="fetch from one source only; EIA's files are fetched only when named (--only eia)",
+    )
+    get.add_argument(
+        "--force",
+        action="store_true",
+        help=(
+            "fetch again even what is already on disk, and let an ERCOT or EIA file replace "
+            "a longer copy of the same year or half-year"
+        ),
+    )
+
+    commands.add_parser("build", help="turn data/raw into the parquet files in data/processed")
+
+    check = commands.add_parser(
+        "compare",
+        help=(
+            "recompute reference/archive_vs_operational_daily.csv and the sources_disagree rows "
+            "of the flags file from data/raw (offline); --write replaces them"
+        ),
+    )
+    check.add_argument(
+        "--from-table",
+        action="store_true",
+        help=(
+            "start from the table's own paired_hours and ratio columns instead of data/raw, "
+            "as after a suspect or load_shed window was added or moved"
+        ),
+    )
+    check.add_argument(
+        "--write",
+        action="store_true",
+        help="replace both files (both or neither); the old pair goes to data/reference_previous/",
+    )
+    check.add_argument(
+        "--force",
+        action="store_true",
+        help="with --write: write the new table even if it lacks days of the current one",
+    )
+    return parser, check
+
+
+def _years(text: str) -> range:
+    """Read '2015-2020' or '2026' as a range of years inside the study window."""
+    match = re.fullmatch(r"(\d{4})(?:-(\d{4}))?", text)
+    if not match:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a year such as 2020, or FIRST-LAST")
+    years = range(int(match[1]), int(match[2] or match[1]) + 1)
+    if not years or years[0] < config.FIRST_YEAR or years[-1] > _current_year():
+        raise argparse.ArgumentTypeError(
+            f"{text!r} must lie between {config.FIRST_YEAR} and {_current_year()}, first year first"
+        )
+    return years
+
+
+def _current_year() -> int:
+    return datetime.now(UTC).year
