@@ -1,2 +1,6 @@
-# Keep the reference tables with LF line ends in every checkout, as they were written.
+# Keep every text file with LF line ends in every checkout, as it was written. Git for Windows
+# is often set to turn them into CRLF on checkout; this rule wins over that setting. Git tells
+# text files from binary ones by itself.
+* text=auto eol=lf
+# The reference tables are always text.
 reference/*.csv text eol=lf
