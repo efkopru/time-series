@@ -16,11 +16,53 @@ undone here, in memory and within a size limit, never on disk.
 A row gives the end of its hour twice, as text such as 05/27/2019 6:00:00 AM: in
 UTC and in Central time. Times are read with a fixed pattern and never with a date
 parser, whose AM and PM follow the language settings of the computer. Each North
-Central row is checked against everything else it says about its hour: its local
-time, its Data Date (the local day on which the hour starts) and its place in the
-file, where North Central's rows run hour by hour from the first hour of the
+Central row is checked against everything else it says about its hour except its
+Hour Number (which numbers the hours of the Data Date from 1, and is not read): its
+local time, its Data Date (the local day on which the hour starts) and its place in
+the file, where North Central's rows run hour by hour from the first hour of the
 half-year, with no gap and no repeat. Anything that does not fit raises EIAError,
 with the file and the line in the message.
+
+Where the files come from, and where they are kept:
+`uv run dfwload download --only eia` (download.download_eia) fetches each from
+config.EIA_SIX_MONTH_FILES_URL into data/raw/eia/<year>_<Jan_Jun|Jul_Dec>/, under
+its own name with .gz added (without it, should EIA send the file uncompressed).
+data/raw/manifest.json records for each its address, the time it was fetched, its
+size and its hash. EIA serves only its current copy of a file, so what is read here
+depends on the day of the download, and the manifest is what says which copies a
+result was made from. The daily table as shipped was made from the copies of
+4 December 2026 (config, at ARCHIVE_VS_OPERATIONAL_CSV).
+
+Who uses this module. The downloader checks EIA's file list with parse_file_list
+(it keeps no copy of the list), reads every half-year file with parse_half_year
+before it stores it, and asks covers_half_year whether a copy on disk is final.
+`uv run dfwload compare` calls read_operational. Nothing here writes a file,
+reaches a site or reads the clock: the same files give the same series.
+
+What comes out (parse_half_year, read_operational): a pandas Series named
+operational, the demand in MW as 64-bit floats (EIA writes whole MW), with NaN
+where EIA's cell is empty. Its index, ts_utc, is the START of each hour in UTC, to
+the microsecond, like ts_utc in the processed tables: the file gives the END of the
+hour, and one hour is taken off. In the 2019 Jan_Jun file North Central's rows
+before 27 May 2019 are there with an empty demand, so the joined series starts on
+1 January 2019 with NaN.
+
+Clock changes. Central time is config.LOCAL_TZ (America/Chicago). A Jan_Jun
+half-year has 4,343 hours (4,367 in a leap year) and a Jul_Dec one 4,417: the first
+holds the day of 23 hours and the second the day of 25. On the day of 25 hours EIA
+writes the same local time twice (1:00:00 AM), and only the UTC time tells the two
+hours apart; on the day of 23 hours its local times go from 1:00:00 AM to 3:00:00
+AM.
+
+Background: config.py has the addresses, the codes of ERCOT and of North Central,
+the first year and the limits (the names that start with EIA_) and, under "data
+quality", the rule that uses this series. README.md: "Extending the comparison with
+EIA's data", "The rule behind `sources_disagree`" and, for EIA's terms of reuse,
+"Sources, licences and attribution". tests/test_eia.py tests this module on
+synthetic files written the way EIA writes them; tests/test_download_eia.py tests
+the download of them. tests/test_data_integrity.py reads the files in data/raw/eia
+with a reader of its own (pandas alone) to check the paired_hours and ratio columns
+of the daily table.
 """
 
 from __future__ import annotations
@@ -40,10 +82,17 @@ import pandas as pd
 
 from dfwload import config
 
+# The two halves of a year, as EIA's file names write them. A half-year is the pair
+# (year, half) everywhere in this module and in the downloader, and such pairs are sorted
+# and compared as they are: that gives the order of the calendar only because "Jan_Jun"
+# comes before "Jul_Dec" in the alphabet too.
 HALVES: tuple[str, ...] = ("Jan_Jun", "Jul_Dec")
+# The whole name of a half-year file (it is matched with fullmatch): the year, then the half.
 FILE_NAME = re.compile(r"EIA930_SUBREGION_([0-9]{4})_(Jan_Jun|Jul_Dec)[.]csv", re.ASCII)
 
 # The columns read from a half-year file. Others (such as Hour Number) may be there too.
+# The names are those of EIA's header, which was the same in all 16 files fetched on 4 and
+# 5 December 2026 (data/raw/manifest.json): these six and Hour Number.
 _BA = "Balancing Authority"
 _DAY = "Data Date"
 _SUB_REGION = "Sub-Region"
@@ -51,44 +100,59 @@ _DEMAND = "Demand (MW)"
 _LOCAL_END = "Local Time at End of Hour"
 _UTC_END = "UTC Time at End of Hour"
 _COLUMNS = (_BA, _DAY, _SUB_REGION, _DEMAND, _LOCAL_END, _UTC_END)
-# The columns read from EIA's file list.
+# The columns read from EIA's file list (config.EIA_FILE_LIST_URL). The downloader fetches
+# the list each time it fetches EIA's files and does not keep it: data/raw holds no copy.
 _LIST_COLUMNS = ("FILENAME", "DESCRIPTION", "YEAR", "MONTHS")
 
-_GZIP_MAGIC = b"\x1f\x8b"
+_GZIP_MAGIC = b"\x1f\x8b"  # the two bytes that every gzip file starts with
 _ONE_HOUR = timedelta(hours=1)
 # The 12-hour clock is turned into a 24-hour one by hand: 12 AM is 0 and 12 PM is 12.
+# EIA writes the month first (05/27/2019 is 27 May 2019) and the hour without a leading
+# zero. Only a time on the hour matches: the minutes and the seconds must be 00.
 _TIME = re.compile(r"([0-9]{2})/([0-9]{2})/([0-9]{4}) ([0-9]{1,2}):00:00 (AM|PM)", re.ASCII)
-_DATE = re.compile(r"([0-9]{2})/([0-9]{2})/([0-9]{4})", re.ASCII)
+_DATE = re.compile(r"([0-9]{2})/([0-9]{2})/([0-9]{4})", re.ASCII)  # a Data Date, month first
 # int() alone would also take "1_000", " 12", "+12" and the digits of other scripts.
 _WHOLE_NUMBER = re.compile(r"-?[0-9]+", re.ASCII)
 # North Central's demand is tens of thousands of MW, so nothing real comes near this. Up to
 # it a whole number is exact as a float; a run of hundreds of digits would read as inf, which
-# no comparison can use.
+# no comparison can use. (In the 16 files fetched on 4 and 5 December 2026, North Central's
+# values run from 7,439 to 30,081 MW; read_operational().min() and .max() give them again.)
 _LARGEST_DEMAND = 9_999_999  # MW, above or below zero
 # Matched in any letter case, so that a folder such as 2025_jul_dec is found and refused: on
 # Windows the downloader saves into it as into 2025_Jul_Dec.
 _HALF_YEAR_FOLDER = re.compile(r"([0-9]{4})_(Jan_Jun|Jul_Dec)", re.ASCII | re.IGNORECASE)
-_MAX_QUOTED = 60  # the most of a field from a file that a message quotes
+_MAX_QUOTED = 60  # the most characters of a field from a file that a message quotes
 
 
 class EIAError(ValueError):
-    """An EIA file, or the folder of EIA files, is not what this project expects."""
+    """An EIA file, or the folder of EIA files, is not what this project expects.
+
+    The command line prints the message after `error:` and exits with code 1, with no
+    traceback (cli._EXPECTED_ERRORS).
+    """
 
 
 def file_name(year: int, half: str) -> str:
     """The name of one half-year file, such as EIA930_SUBREGION_2019_Jan_Jun.csv."""
-    _months(half)
+    _months(half)  # called only to refuse a `half` that is not one of HALVES
     return f"EIA930_SUBREGION_{year}_{half}.csv"
 
 
 def first_hour_start(year: int, half: str) -> pd.Timestamp:
-    """The UTC start of the half-year's first local hour (00:00 on 1 Jan or 1 Jul)."""
+    """The UTC start of the half-year's first local hour (00:00 on 1 Jan or 1 Jul).
+
+    Local is Central time: 00:00 on 1 January is 06:00 UTC that day (standard time),
+    and 00:00 on 1 July is 05:00 UTC (daylight saving time).
+    """
     first_month, _ = _months(half)
     return _utc(datetime(year, first_month, 1))
 
 
 def last_hour_start(year: int, half: str) -> pd.Timestamp:
-    """The UTC start of the half-year's last local hour (23:00 on 30 Jun or 31 Dec)."""
+    """The UTC start of the half-year's last local hour (23:00 on 30 Jun or 31 Dec).
+
+    That is 04:00 UTC on 1 July, and 05:00 UTC on 1 January of the next year.
+    """
     _, last_month = _months(half)
     return _utc(datetime(year, last_month, 30 if last_month == 6 else 31, 23))
 
@@ -105,10 +169,14 @@ def csv_text(payload: bytes, name: str) -> str:
         cap = config.EIA_MAX_CSV_BYTES
         try:
             with gzip.GzipFile(fileobj=io.BytesIO(payload)) as stream:
+                # One byte more than the limit: enough to tell a file that is over it from
+                # one that just fits, without reading on.
                 payload = stream.read(cap + 1)
         except EOFError as exc:  # gzip says "...ended before the end-of-stream marker..."
             raise EIAError(f"{name}: damaged gzip file (its data stops short)") from exc
         except (OSError, zlib.error) as exc:
+            # gzip.BadGzipFile, an OSError, for a damaged header, a wrong checksum or bytes
+            # after the end; zlib.error for damaged compressed data.
             raise EIAError(f"{name}: damaged gzip file ({_reason(exc)})") from exc
         if len(payload) > cap:
             raise EIAError(f"{name}: unpacks to more than {cap:,} bytes, so not the file expected")
@@ -133,6 +201,13 @@ def parse_half_year(
     the newest. Such a file must run to the half-year's last hour. The newest may
     stop at any hour, and may hold no North Central row yet: the result is then
     empty.
+
+    `payload` is the file as stored, gzip-compressed or not (csv_text), and `name`
+    is what a message calls it. The result is named operational. Its index,
+    ts_utc, runs hour by hour from first_hour_start(year, half), one entry for
+    each North Central row, in UTC and to the microsecond. An hour's time comes
+    from the place of its row in that run; the times that the row gives are only
+    checked against it.
     """
     first, last = first_hour_start(year, half), last_hour_start(year, half)
     span = _Span(f"{year}_{half}", _local_day(first), _local_day(last), ZoneInfo(config.LOCAL_TZ))
@@ -141,10 +216,13 @@ def parse_half_year(
     width = 0
     values: list[float] = []
     after = first.to_pydatetime()  # the start of the hour that the next North Central row has
+    # strict: a quote that never closes, or text after a closing one, raises csv.Error.
     reader = csv.reader(io.StringIO(csv_text(payload, name), newline=""), strict=True)
     last_line = 0  # the last line of the record before
     try:
         for record in reader:
+            # reader.line_num counts the lines read so far, so a record starts on the line
+            # after the last line of the record before it. Lines are counted from 1.
             line, last_line = last_line + 1, reader.line_num
             if _blank(record):
                 continue
@@ -177,6 +255,9 @@ def parse_half_year(
             f"{_utc_text(after - _ONE_HOUR)}, but {span.label} runs to the hour starting "
             f"{_utc_text(last)}, and only the newest half-year may stop early"
         )
+    # The loop has checked that the rows run hour by hour from `first`, so the index is
+    # counted off in UTC, where every hour is one step, the clock-change days included.
+    # Microseconds, as ercot.hour_starts_utc gives the hours of the archive.
     index = pd.date_range(first, periods=len(values), freq="h", name="ts_utc").as_unit("us")
     return pd.Series(values, index=index, dtype="float64", name="operational")
 
@@ -208,6 +289,7 @@ def parse_file_list(payload: bytes) -> list[tuple[int, str]]:
     gap to the newest. Older ones are allowed and passed on. The downloader builds
     each address from its base URL and file_name(), never from the list's text.
     """
+    # The last part of the list's address, EIA930_File_List_Meta.csv: what a message calls it.
     name = config.EIA_FILE_LIST_URL.rsplit("/", 1)[-1]
     listed: dict[tuple[int, str], int] = {}  # half-year -> the line that lists it
     columns: dict[str, int] | None = None
@@ -226,6 +308,8 @@ def parse_file_list(payload: bytes) -> list[tuple[int, str]]:
                 raise EIAError(
                     f"{name}: line {line} has {len(record)} fields, but the header has {width}"
                 )
+            # The list names EIA's other half-year files too (config, at
+            # EIA_SIX_MONTH_FILES_URL); only the rows it describes as SUBREGION are read.
             if record[columns["DESCRIPTION"]] != "SUBREGION":
                 continue
             listed_name = record[columns["FILENAME"]]
@@ -280,6 +364,8 @@ def read_operational(folder: Path | None = None) -> pd.Series:
     """
     folder = config.RAW_EIA_DIR if folder is None else folder
     found: dict[tuple[int, str], Path] = {}
+    # Sorted: the system lists a folder in no promised order, and so the same folder is the
+    # first to be refused on every run.
     for path in sorted(folder.iterdir()) if folder.is_dir() else []:
         match = _HALF_YEAR_FOLDER.fullmatch(path.name)
         if not match or not path.is_dir() or int(match[1]) < config.EIA_FIRST_YEAR:
@@ -296,7 +382,7 @@ def read_operational(folder: Path | None = None) -> pd.Series:
             f"no EIA files under {folder}; run `uv run dfwload download --only eia` first "
             "(or use `uv run dfwload compare --from-table`)"
         )
-    halves = sorted(found)
+    halves = sorted(found)  # oldest first: see HALVES for why the pairs sort that way
     missing = [h for h in _run((config.EIA_FIRST_YEAR, HALVES[0]), halves[-1]) if h not in found]
     if missing:
         years = sorted({year for year, _ in missing})
@@ -313,8 +399,11 @@ def read_operational(folder: Path | None = None) -> pd.Series:
         _read_half_year(path, year, half, complete=(year, half) != halves[-1])
         for path, (year, half) in zip(paths, halves, strict=True)
     ]
+    # Only the newest half-year can be empty; it then adds nothing to the series.
     filled = [part for part in parts if len(part)]
     series = pd.concat(filled) if filled else parts[-1]
+    # A guard. Each part runs hour by hour from the first hour of its half-year, and every
+    # part but the newest to the last, so joined oldest first they are one run of hours.
     if not (series.index.is_monotonic_increasing and series.index.is_unique):
         raise EIAError(
             f"the EIA files under {folder} hold an hour twice or out of order; fetch them "
@@ -330,7 +419,7 @@ class _Span:
     label: str  # such as 2019_Jan_Jun
     first_day: date  # the first and the last local day of the half-year
     last_day: date
-    central: ZoneInfo
+    central: ZoneInfo  # config.LOCAL_TZ, looked up once for the whole file
 
 
 def _months(half: str) -> tuple[int, int]:
@@ -347,10 +436,16 @@ def _utc(wall_clock: datetime) -> pd.Timestamp:
 
 
 def _local_day(instant: pd.Timestamp) -> date:
+    """The calendar day in Central time on which an instant falls."""
     return instant.tz_convert(config.LOCAL_TZ).date()
 
 
 def _utc_text(instant: datetime | pd.Timestamp) -> str:
+    """An instant as a message writes it, such as 2019-05-27 05:00 UTC.
+
+    The instant must be in UTC already, as every one handed over here is: it is
+    written as it stands, not converted.
+    """
     return f"{instant:%Y-%m-%d %H:%M} UTC"
 
 
@@ -364,6 +459,11 @@ def _decoded(payload: bytes, name: str) -> str:
 
 
 def _reason(exc: BaseException) -> str:
+    """An error's own text for a message, or the name of its kind if it has none.
+
+    Cut after 200 characters, the same limit as ercot._MAX_QUOTED, which is there for
+    the text of a library's error too.
+    """
     reason = str(exc).strip() or type(exc).__name__
     return reason if len(reason) <= 200 else reason[:200] + "..."
 
@@ -395,13 +495,18 @@ def _hour_start(
     """The UTC start of a North Central row's hour, once all the row says about it agrees."""
     utc_end = _clock(record[columns[_UTC_END]], _UTC_END, name, line).replace(tzinfo=UTC)
     # Before any arithmetic on the time: in a year such as 0001, going to Central time or an
-    # hour back would leave the range of dates that Python can hold.
+    # hour back would leave the range of dates that Python can hold. The + 1 is for the last
+    # hours of a Jul_Dec file, which end in the next year by the UTC clock (the last at
+    # 06:00 UTC on 1 January).
     if not span.first_day.year <= utc_end.year <= span.last_day.year + 1:
         raise EIAError(
             f"{name}: line {line}: {_UTC_END} {_shown(record[columns[_UTC_END]])} is not in "
             f"{span.label}"
         )
     local_end = _clock(record[columns[_LOCAL_END]], _LOCAL_END, name, line)
+    # The local time carries no zone and no mark for daylight saving time, so it cannot be
+    # turned into an instant on its own (it comes twice on the day of 25 hours). The UTC
+    # time is turned into Central time and the two readings of the clock are compared.
     if utc_end.astimezone(span.central).replace(tzinfo=None) != local_end:
         raise EIAError(
             f"{name}: line {line}: {_LOCAL_END} {_shown(record[columns[_LOCAL_END]])} is not "
@@ -416,6 +521,8 @@ def _hour_start(
         )
     if not span.first_day <= day <= span.last_day:
         raise EIAError(f"{name}: line {line}: {_DAY} {text} is not in {span.label}")
+    # The Data Date is the day of the hour's START: the hour from 23:00 to midnight ends on
+    # the next day by the clock, and still belongs to the day before.
     local_start = start.astimezone(span.central)
     if day != local_start.date():
         raise EIAError(
@@ -431,7 +538,9 @@ def _clock(text: str, column: str, name: str, line: int) -> datetime:
     try:
         if not match or not 1 <= int(match[4]) <= 12:
             raise ValueError("not a time")
-        hour = int(match[4]) % 12 + (12 if match[5] == "PM" else 0)
+        hour = int(match[4]) % 12 + (12 if match[5] == "PM" else 0)  # see _TIME
+        # datetime() raises ValueError too, for a date that no calendar has (month 13, or
+        # 30 February), so one message covers every text that is not a time.
         return datetime(int(match[3]), int(match[1]), int(match[2]), hour)
     except ValueError as exc:
         raise EIAError(
@@ -450,6 +559,12 @@ def _day(text: str) -> date | None:
 
 
 def _demand(text: str, name: str, line: int) -> float:
+    """North Central's demand cell as a number of MW; NaN for an empty cell.
+
+    An empty cell is how EIA writes an hour for which it has no value: the row is
+    there, so the hour keeps its place in the series. Anything else must be a whole
+    number, with or without a minus sign, no further from zero than _LARGEST_DEMAND.
+    """
     if not text:
         return math.nan
     if not _WHOLE_NUMBER.fullmatch(text):
@@ -497,6 +612,7 @@ def _run(first: tuple[int, str], last: tuple[int, str]) -> list[tuple[int, str]]
 
 
 def _label(half_year: tuple[int, str]) -> str:
+    """A half-year as its folder under data/raw/eia is named, such as 2019_Jan_Jun."""
     return f"{half_year[0]}_{half_year[1]}"
 
 
@@ -506,7 +622,11 @@ def _listing(half_years: list[tuple[int, str]]) -> str:
 
 
 def _named(texts: list[str]) -> str:
-    """Name a few things, and count the rest."""
+    """Name a few things, and count the rest.
+
+    The first five are named, in the order given, so that a long list (every
+    half-year since 2019, say) does not fill the message.
+    """
     named = ", ".join(texts[:5])
     more = len(texts) - 5
     return f"{named} and {more:,} more" if more > 0 else named

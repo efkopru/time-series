@@ -6,6 +6,24 @@ those of another balancing authority and of other ERCOT sub-regions, which hold
 zeros and negative numbers. Times are worked out here, hour by hour in UTC, and not
 by the code under test. North Central's value in hour number i of the half-year is
 10000 + i, so a value read into the wrong hour cannot hide.
+
+These are the tests of dfwload.eia, the reader that `uv run dfwload compare` uses and
+that the downloader runs over every file before it stores it (README, "Extending the
+comparison with EIA's data"). They need nothing in data/ and reach no site: every file
+is made here, in memory or under pytest's tmp_path, and no test is skipped. To run
+them alone: `uv run pytest tests/test_eia.py`.
+
+Copied from EIA's own files, the copies in data/raw/eia (fetched on 4 and 5 December
+2026, as data/raw/manifest.json records): the header line (HEADER), the form of a row
+and of its times, how the hours of a day are numbered, and the names ERCO, NCEN, COAS,
+WEST, PNM and KCEC. The header of the file list (LIST_HEADER) and the form of its rows
+are those of EIA's list as it was on 4 December 2026; the downloader reads the list on
+every run and does not keep it. Everything else is made up, the values above all. In
+those copies zeros and negative numbers stand only in rows of other balancing
+authorities (PNM's sub-region KCEC has both), never in ERCOT's; here Coast and West
+hold them too, so that a row of the wrong sub-region would show in the result. The
+figures that the tests expect (hours, line numbers, counts) follow from the calendar
+and from how the files are built here, and the comments beside them say how.
 """
 
 from __future__ import annotations
@@ -22,10 +40,15 @@ import pytest
 
 from dfwload import config, eia
 
+# Any warning fails the test that triggers it.
 pytestmark = pytest.mark.filterwarnings("error")
 
+# US Central time, the zone that config.LOCAL_TZ names. It is named here again, so that
+# the times in the made-up files do not pass through the code under test.
 CENTRAL = ZoneInfo("America/Chicago")
 HOUR = timedelta(hours=1)
+# The first line of every half-year file in data/raw/eia, as fetched on 4 and 5 December
+# 2026. To see it again, unpack one of them and read its first line.
 HEADER = (
     '"Balancing Authority","Data Date","Hour Number","Sub-Region","Demand (MW)",'
     '"Local Time at End of Hour","UTC Time at End of Hour"'
@@ -35,6 +58,7 @@ BA, DAY, NUMBER, SUB_REGION, DEMAND, LOCAL_END, UTC_END = range(7)
 
 
 def utc(text: str) -> pd.Timestamp:
+    """The UTC instant that `text` names, such as 2026-01-01 06:00."""
     return pd.Timestamp(text, tz="UTC")
 
 
@@ -50,15 +74,29 @@ def first_hour(year: int, half: str) -> datetime:
 
 
 def hours_in(year: int, half: str) -> int:
+    """How many hours a half-year has, from midnight to midnight in Central time.
+
+    January to June: 181 days of 24 hours less the hour that the clock skips in March,
+    which is 4,343 (4,367 in a leap year). July to December: 184 days and the hour that
+    comes twice in November, which is 4,417.
+    """
     end = datetime(year, 7, 1) if half == "Jan_Jun" else datetime(year + 1, 1, 1)
     return (end.replace(tzinfo=CENTRAL).astimezone(UTC) - first_hour(year, half)) // HOUR
 
 
 def row(ba: str, sub_region: str, start: datetime, demand: str) -> str:
-    """One row for the hour that starts at `start` (UTC)."""
+    """One row for the hour that starts at `start` (UTC).
+
+    As in EIA's files, the Data Date is the local day on which the hour starts, and
+    the Hour Number counts the hours of that day as they pass: 1 to 24, 1 to 23 on the
+    day the clock goes forward and 1 to 25 on the day it goes back (seen in EIA's rows
+    for 8 March 2026 and 2 November 2025). The reader does not read the Hour Number.
+    """
     end = start + HOUR
     local_start = start.astimezone(CENTRAL)
     midnight = datetime.combine(local_start.date(), time(0), tzinfo=CENTRAL)
+    # `start` is in UTC and `midnight` in Central time. Python subtracts two times of
+    # different zones as instants, so this is the time that really passed since midnight.
     number = (start - midnight) // HOUR + 1  # Hour 1 is 00:00 to 01:00 local
     fields = [
         ba,
@@ -78,13 +116,20 @@ def half_year(year: int, half: str, hours: int | None = None, blank: frozenset =
 
     As in EIA's files, another balancing authority comes first, then ERCOT's
     sub-regions hour by hour. North Central's value is empty in the hours of `blank`.
+
+    The result is cached, because a whole half-year is some 13,000 lines and many
+    tests ask for the same one. It is a tuple, which no test can change by mistake:
+    a test that edits the lines makes a list of them first.
     """
     start = first_hour(year, half)
     hours = hours_in(year, half) if hours is None else hours
     lines = [HEADER]
+    # Three rows of balancing authority PNM's sub-region KCEC, which has zeros and negative
+    # numbers in EIA's files: here a negative number, a zero and an empty demand.
     lines += [row("PNM", "KCEC", start + i * HOUR, ("-5", "0", "")[i]) for i in range(3)]
     for i in range(hours):
         hour = start + i * HOUR
+        # Three of ERCOT's eight sub-regions, in the order of EIA's files (by code).
         lines.append(row("ERCO", "COAS", hour, "0"))
         lines.append(row("ERCO", "NCEN", hour, "" if i in blank else str(10000 + i)))
         lines.append(row("ERCO", "WEST", hour, "-12"))
@@ -92,6 +137,12 @@ def half_year(year: int, half: str, hours: int | None = None, blank: frozenset =
 
 
 def payload(lines, *, gz: bool = False) -> bytes:
+    """The lines as the bytes of a file, gzip-compressed if `gz`.
+
+    Like EIA's files: UTF-8, each line ended by a line feed, the last one too.
+    mtime=0 writes a time of 0 into the gzip header, as EIA's own files have it, so the
+    same lines give the same bytes on every run.
+    """
     text = ("\n".join(lines) + "\n").encode()
     return gzip.compress(text, mtime=0) if gz else text
 
@@ -111,6 +162,10 @@ def edited(lines, hour: int, field: int, text: str) -> list[str]:
 
 
 def parse(lines, year=2026, half="Jan_Jun", *, complete=False, gz=False) -> pd.Series:
+    """eia.parse_half_year on `lines`, read as the file of the half-year given.
+
+    Unless `complete` is set, the file is read as the newest one is: it may stop early.
+    """
     return eia.parse_half_year(
         payload(lines, gz=gz), year, half, eia.file_name(year, half), complete=complete
     )
@@ -133,6 +188,9 @@ def test_names_and_the_first_and_last_hour_of_a_half_year():
 
 # --- csv_text ---------------------------------------------------------------------------------
 
+# Two lines in the style of a half-year file. csv_text only unpacks and decodes, so what the
+# text says does not matter in this section, nor do the names f.csv and f.csv.gz, which only
+# appear in the messages.
 TEXT = b'"Balancing Authority","Data Date"\nERCO,05/27/2019\n'
 
 
@@ -142,12 +200,16 @@ def test_gzip_is_undone_and_plain_text_is_taken_as_it_is():
 
 
 def test_one_byte_order_mark_is_dropped():
-    bom = "\ufeff".encode()
+    bom = "\ufeff".encode()  # the three bytes EF BB BF
     assert eia.csv_text(bom + TEXT, "f.csv") == TEXT.decode()
     assert eia.csv_text(gzip.compress(bom + TEXT), "f.csv.gz") == TEXT.decode()
+    # Of two marks only the first is dropped.
     assert eia.csv_text(bom + bom + TEXT, "f.csv") == "\ufeff" + TEXT.decode()
 
 
+# 2,500 bytes of text as a gzip stream of under 100 bytes, to be damaged in four ways. A gzip
+# stream starts with the bytes 1F 8B and ends with eight bytes: a checksum (CRC-32) of the
+# text, then its length. GZ[-8] is the first byte of the checksum.
 GZ = gzip.compress(TEXT * 50, mtime=0)
 
 
@@ -167,6 +229,8 @@ def test_a_damaged_gzip_stream_is_refused(damaged):
 
 
 def test_gzip_that_unpacks_to_more_than_the_limit_is_refused(monkeypatch):
+    # config's limit is 64,000,000 bytes; 1,000 here keeps the test small. Text of exactly
+    # that length is still taken.
     monkeypatch.setattr(config, "EIA_MAX_CSV_BYTES", 1000)
     assert len(eia.csv_text(gzip.compress(b"x" * 1000), "f.csv.gz")) == 1000
     bomb = gzip.compress(b"\0" * 10_000_000)  # about 10 kB that unpack to 10 MB
@@ -175,6 +239,8 @@ def test_gzip_that_unpacks_to_more_than_the_limit_is_refused(monkeypatch):
 
 
 def test_text_that_is_not_utf8_is_refused():
+    # FF is a byte that UTF-8 never uses, and E9 is how Latin-1 writes an e with an acute
+    # accent, which UTF-8 writes in two bytes.
     for data in (b"ERCO,\xff\n", gzip.compress(b"ERCO,\xe9t\xe9\n")):
         with pytest.raises(eia.EIAError, match="f.csv: not UTF-8 text"):
             eia.csv_text(data, "f.csv")
@@ -182,12 +248,16 @@ def test_text_that_is_not_utf8_is_refused():
 
 # --- parse_half_year: what is read ------------------------------------------------------------
 
+# In the files of 2026_Jan_Jun used below, hour number i starts at 06:00 UTC on 1 January
+# (00:00 Central Standard Time) plus i hours, and North Central's value in it is 10000 + i.
+
 
 def test_north_central_is_read_by_hour_start_and_the_rest_left_alone():
     series = parse(half_year(2026, "Jan_Jun", 48))
     assert series.name == "operational"
     assert series.dtype == "float64"
     assert series.index.name == "ts_utc"
+    # Times in UTC, counted in microseconds: the unit ercot.hour_starts_utc gives too.
     assert str(series.index.dtype) == "datetime64[us, UTC]"
     assert series.index.is_unique and series.index.is_monotonic_increasing
     # The first row ends at 07:00 UTC (01:00 Central), so its hour starts at 06:00.
@@ -220,6 +290,8 @@ def test_twelve_am_is_midnight_and_twelve_pm_is_noon():
 
 def test_the_clock_change_days_have_23_and_25_hours():
     # 8 March 2026 skips 02:00 to 03:00; 2 November 2025 has 01:00 to 02:00 twice.
+    # 70 days' worth of hours from 1 January end on 12 March, and 127 days' worth from 1 July
+    # on 4 November: each file runs a few days past its clock change.
     spring = parse(half_year(2026, "Jan_Jun", 24 * 70))
     autumn = parse(half_year(2025, "Jul_Dec", 24 * 127), 2025, "Jul_Dec")
     for series, day, hours in ((spring, date(2026, 3, 8), 23), (autumn, date(2025, 11, 2), 25)):
@@ -233,6 +305,8 @@ def test_the_clock_change_days_have_23_and_25_hours():
 
 
 def test_zero_and_negative_values_are_kept_as_written():
+    # The reader passes them on. It is the comparison that leaves out an hour at 0 or below
+    # (config, "The rule for sources_disagree", step 1).
     lines = edited(edited(half_year(2026, "Jan_Jun", 24), 2, DEMAND, "0"), 3, DEMAND, "-7")
     series = parse(lines)
     assert series.loc[utc("2026-01-01 08:00")] == 0.0
@@ -267,15 +341,23 @@ def test_the_header_may_be_quoted_or_not_and_may_have_more_columns():
 
 # --- parse_half_year: what is refused, with the line -----------------------------------------
 
+# The first two days of 2026_Jan_Jun, in which the tests below spoil one thing at a time,
+# and the name under which parse() hands them over, which starts every message. A line
+# number in a message is counted as a text editor counts: the header is line 1, three rows
+# of PNM follow, and each hour then takes three lines, North Central's in the middle. So
+# North Central's row for hour number i is on line 6 + 3 * i, which is what line_of gives.
 LINES = half_year(2026, "Jan_Jun", 48)
 NAME = "EIA930_SUBREGION_2026_Jan_Jun.csv"
 
 
 def refused(lines, match: str, **kwargs) -> None:
+    """parse() must refuse `lines` with a message in which the pattern `match` is found."""
     with pytest.raises(eia.EIAError, match=match):
         parse(lines, **kwargs)
 
 
+# Nine texts that are not a whole number as EIA writes one. Python's int() or float() would
+# read the first seven as a number all the same (the fifth is 12 in Arabic-Indic digits).
 @pytest.mark.parametrize(
     "demand", ["1_000", " 12", "+12", "12.5", "\u0661\u0662", "1e3", "12 ", "0x1F", "--1"]
 )
@@ -284,6 +366,8 @@ def test_a_demand_that_is_not_a_whole_number_is_refused_with_its_line(demand):
     refused(edited(LINES, 7, DEMAND, demand), f"^{NAME}: line {line}: Demand \\(MW\\) .* is not a")
 
 
+# 9,999,999 MW is eia._LARGEST_DEMAND, and 60 characters, the most of a field that a message
+# quotes, is eia._MAX_QUOTED; both are written out again here.
 @pytest.mark.parametrize("demand", ["9" * 400, "-" + "9" * 400, "10000000", "-10000000"])
 def test_a_demand_of_ten_million_mw_or_more_is_refused_with_its_line(demand):
     # float() turns 400 digits into inf without complaining, and no comparison can use inf.
@@ -312,15 +396,16 @@ def test_the_range_of_a_demand_is_asked_of_north_central_only():
     [
         "01/01/2026 13:00:00 PM",  # no hour 13 on a 12-hour clock
         "01/01/2026 0:00:00 AM",  # nor an hour 0
-        "01/01/2026 7:30:00 AM",
-        "1/1/2026 7:00:00 AM",
-        "01/01/2026 07:00",
-        "01/01/2026 7:00:00 am",
+        "01/01/2026 7:30:00 AM",  # not on the hour
+        "1/1/2026 7:00:00 AM",  # the month and the day without their leading zeros
+        "01/01/2026 07:00",  # a 24-hour clock
+        "01/01/2026 7:00:00 am",  # small letters
         "02/30/2026 7:00:00 AM",  # no such day
         "\uff10\uff11/01/2026 7:00:00 AM",  # full-width digits
     ],
 )
 def test_a_time_not_written_as_eia_writes_it_is_refused(text):
+    # The time that is right for this row, the first of North Central, is 01/01/2026 7:00:00 AM.
     line = line_of(LINES, 0)
     refused(edited(LINES, 0, UTC_END, text), f"line {line}: UTC Time at End of Hour .* not a time")
 
@@ -337,6 +422,8 @@ def test_a_time_not_written_as_eia_writes_it_is_refused(text):
     ],
 )
 def test_a_utc_time_in_a_year_the_half_year_does_not_touch_is_refused_with_its_line(text):
+    # The year may be the half-year's own or the next: in UTC the last hours of a July to
+    # December file end on 1 January. Tried in North Central's first row and in a later one.
     for hour in (0, 7):
         where = f"line {line_of(LINES, hour)}: UTC Time at End of Hour '{text}'"
         refused(edited(LINES, hour, UTC_END, text), f"^{NAME}: {where} is not in 2026_Jan_Jun$")
@@ -363,12 +450,15 @@ def test_a_row_with_the_wrong_number_of_fields_is_refused_with_its_line():
     lines = list(LINES)
     lines[19] += ",extra"  # not a North Central row: every row is counted
     assert ",COAS," in lines[19]
+    # The list counts from 0 and the message from 1, so lines[19] is line 20.
     refused(lines, f"^{NAME}: line 20 has 8 fields, but the header has 7$")
     lines = list(LINES)
     lines[line_of(LINES, 3) - 1] = lines[line_of(LINES, 3) - 1].rsplit(",", 1)[0]
     refused(lines, f"line {line_of(LINES, 3)} has 6 fields")
 
 
+# The six columns that the reader reads (eia._COLUMNS): all seven of the header but Hour
+# Number.
 @pytest.mark.parametrize(
     "column",
     [
@@ -394,18 +484,23 @@ def test_a_header_naming_a_column_twice_is_refused():
 def test_a_double_quote_out_of_place_is_refused_with_its_line():
     lines = list(LINES)
     lines[30] = lines[30].replace("ERCO,", 'ERCO,"', 1)
+    # After the line number comes the wording of Python's csv module, which is not pinned.
     refused(lines, f"^{NAME}: line 31: ")
+    # No bytes at all: there is no line to name.
     with pytest.raises(eia.EIAError, match="no header; the file is empty"):
         eia.parse_half_year(b"", 2026, "Jan_Jun", NAME, complete=False)
 
 
 def test_a_gap_a_repeat_or_a_late_start_is_refused_with_its_line():
+    # Without hour 5, the gap shows at the row of hour 6, which is one line further up now.
     lines = list(LINES)
     del lines[line_of(LINES, 5) - 1]
     refused(lines, f"line {line_of(LINES, 6) - 1}: North Central jumps from the hour starting")
+    # Hour 5 twice: the second copy sits on the line after the first.
     lines = list(LINES)
     lines.insert(line_of(LINES, 5), lines[line_of(LINES, 5) - 1])
     refused(lines, f"line {line_of(LINES, 5) + 1}: North Central's hour starting .* comes again")
+    # Without hour 0, North Central's first row is hour 1, which starts at 07:00 UTC.
     lines = list(LINES)
     del lines[line_of(LINES, 0) - 1]
     refused(lines, "North Central's first row is the hour starting 2026-01-01 07:00 UTC, but")
@@ -428,6 +523,7 @@ def test_a_finished_half_year_must_run_to_its_last_hour():
 
 
 def test_a_half_year_without_north_central():
+    """Refused once the half-year is over; the newest one is read as an empty series."""
     lines = [line for line in LINES if ",NCEN," not in line]
     refused(lines, "no row for sub-region NCEN of ERCO", complete=True)
     series = parse(lines)
@@ -454,6 +550,8 @@ def test_a_half_year_is_final_only_with_a_value_in_its_last_hour():
 
 # --- the file list ----------------------------------------------------------------------------
 
+# The first line of EIA's file list, EIA930_File_List_Meta.csv (config.EIA_FILE_LIST_URL), as
+# it was on 4 December 2026: nine column names, each in double quotes.
 LIST_HEADER = (
     '"#SURVEY","FILENAME","CONTENT_FILENAME","DESCRIPTION","YEAR","PERIOD","MONTHS",'
     '"LAST_UPDATED","LAST_REVISED"'
@@ -461,6 +559,17 @@ LIST_HEADER = (
 
 
 def list_row(kind: str, year: int, half: str, name: str | None = None) -> str:
+    """One row of the file list, in the form of the rows of EIA's own, without quotes.
+
+    `kind` is BALANCE, INTERCHANGE or SUBREGION, the three kinds of file on EIA's
+    list; the reader passes over the rows of the first two. `name` puts another file
+    name in the row than the one that goes with `kind`, `year` and `half`. The reader
+    reads FILENAME, DESCRIPTION, YEAR and MONTHS (eia._LIST_COLUMNS). The other fields
+    are only there to give the row its nine fields: the two time stamps at the end are
+    written as EIA writes them, and their value plays no part. They are the ones that
+    EIA's list of 4 December 2026 gave EIA930_SUBREGION_2019_Jan_Jun.csv, in US Eastern
+    time (data/raw/manifest.json has the same instant as that file's Last-Modified).
+    """
     name = name or f"EIA930_{kind}_{year}_{half}.csv"
     period = "1" if half == "Jan_Jun" else "2"
     stamp = "12/03/2026 10:41:28"
@@ -468,6 +577,11 @@ def list_row(kind: str, year: int, half: str, name: str | None = None) -> str:
 
 
 def file_list(halves, *, kinds=("BALANCE", "INTERCHANGE", "SUBREGION"), extra=()) -> bytes:
+    """The bytes of a file list: its header, then its rows.
+
+    Each half-year of `halves`, in the order given, gets one row of each kind in
+    `kinds`. The rows of `extra` follow as they are.
+    """
     lines = [LIST_HEADER]
     for year, half in halves:
         lines += [list_row(kind, year, half) for kind in kinds]
@@ -476,11 +590,16 @@ def file_list(halves, *, kinds=("BALANCE", "INTERCHANGE", "SUBREGION"), extra=()
 
 
 def every_half_year(first, last):
+    """Every (year, half) from `first` to `last`, both included, oldest first."""
     return [
         (y, h) for y in range(first[0], last[0] + 1) for h in eia.HALVES if first <= (y, h) <= last
     ]
 
 
+# The half-years that had a SUBREGION file on EIA's list on 4 December 2026: 17 of them.
+# The first, 2018_Jul_Dec, has no value for North Central, which is why config.EIA_FIRST_YEAR
+# is 2019 and a first download fetches the other 16 (README, "Extending the comparison with
+# EIA's data"). The list made here has 1 + 17 * 3 = 52 lines.
 LISTED = every_half_year((2018, "Jul_Dec"), (2026, "Jul_Dec"))
 
 
@@ -491,6 +610,8 @@ def test_the_file_list_gives_every_subregion_half_year_oldest_first():
     assert eia.parse_file_list(file_list(LISTED[1:])) == LISTED[1:]  # 2018 is not needed
 
 
+# None of these is the name exactly as eia.file_name() writes it. In the first two the year
+# still reads as 2019 to Python's int(), which takes the digits of any script.
 @pytest.mark.parametrize(
     "name",
     [
@@ -504,6 +625,7 @@ def test_the_file_list_gives_every_subregion_half_year_oldest_first():
     ],
 )
 def test_an_odd_name_on_the_file_list_is_refused(name):
+    # The row takes the place of the true row for 2019_Jan_Jun, at the end of the list.
     extra = [list_row("SUBREGION", 2019, "Jan_Jun", name)]
     halves = [h for h in LISTED if h != (2019, "Jan_Jun")]
     with pytest.raises(eia.EIAError, match="is not the name of a half-year file"):
@@ -512,11 +634,15 @@ def test_an_odd_name_on_the_file_list_is_refused(name):
 
 def test_a_file_list_that_does_not_add_up_is_refused():
     def refused(data: bytes, match: str) -> None:
+        """parse_file_list must refuse `data` with a message in which `match` is found."""
         with pytest.raises(eia.EIAError, match=match):
             eia.parse_file_list(data)
 
+    # A row added to the 52 lines of the list is line 53.
     short = list_row("SUBREGION", 2027, "Jan_Jun").rsplit(",", 1)[0]
     refused(file_list(LISTED, extra=[short]), "line 53 has 8 fields, but the header has 9")
+    # 2020_Jan_Jun is the fourth half-year listed, so its three rows are lines 11 to 13, and
+    # the SUBREGION row is the last of them.
     again = list_row("SUBREGION", 2020, "Jan_Jun")
     refused(file_list(LISTED, extra=[again]), r"listed a second time \(first on line 13\)")
     gap = [h for h in LISTED if h != (2021, "Jul_Dec")]
@@ -528,10 +654,13 @@ def test_a_file_list_that_does_not_add_up_is_refused():
     refused(file_list(LISTED, kinds=("BALANCE", "INTERCHANGE")), "lists no SUBREGION file")
     no_months = file_list(LISTED).replace(b'"MONTHS"', b'"PERIODS"', 1)
     refused(no_months, r"columns \['MONTHS'\] are missing from the header")
+    # The client undoes gzip on the way, so the reader of the list takes text only.
     refused(gzip.compress(file_list(LISTED)), "not UTF-8 text")
 
 
 def test_a_gap_on_the_file_list_is_named_but_never_listed_in_full():
+    # From 2027_Jan_Jun to 9999_Jan_Jun, 15,945 half-years are missing. The message names
+    # the first five and counts the other 15,940.
     far = [*LISTED, (9999, "Jul_Dec")]
     with pytest.raises(eia.EIAError, match=r"but not 2027_Jan_Jun, .* and 15,940 more$"):
         eia.parse_file_list(file_list(far))
@@ -542,12 +671,21 @@ def test_a_gap_on_the_file_list_is_named_but_never_listed_in_full():
 
 @pytest.fixture
 def folder(tmp_path, monkeypatch):
-    """An empty data/raw/eia, with EIA's first year moved to 2025 to keep the files few."""
+    """Where data/raw/eia goes, in pytest's temporary folder, with EIA's first year at 2025.
+
+    Moving the first year keeps the files few. The folder itself is not made here: put()
+    makes it, and one test reads it while it is not there.
+    """
     monkeypatch.setattr(config, "EIA_FIRST_YEAR", 2025)
     return tmp_path / "raw" / "eia"
 
 
 def put(folder: Path, year: int, half: str, lines, *, gz=True, name=None) -> Path:
+    """Write `lines` as the file of a half-year, in its folder <year>_<half> under `folder`.
+
+    As the downloader keeps it: gzip-compressed and named .csv.gz, or with `gz` false as
+    plain text named .csv. `name` gives the file another name, whatever its bytes.
+    """
     path = folder / f"{year}_{half}" / (name or eia.file_name(year, half) + (".gz" if gz else ""))
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(payload(lines, gz=gz))
@@ -555,6 +693,11 @@ def put(folder: Path, year: int, half: str, lines, *, gz=True, name=None) -> Pat
 
 
 def three_half_years(folder: Path) -> None:
+    """Fill `folder` as a download would: two finished half-years and the start of a third.
+
+    2025_Jan_Jun is whole and gzip-compressed, 2025_Jul_Dec whole and uncompressed, and
+    2026_Jan_Jun has its first 100 hours.
+    """
     put(folder, 2025, "Jan_Jun", half_year(2025, "Jan_Jun"))
     put(folder, 2025, "Jul_Dec", half_year(2025, "Jul_Dec"), gz=False)
     put(folder, 2026, "Jan_Jun", half_year(2026, "Jan_Jun", 100))  # the newest, still growing
@@ -569,6 +712,7 @@ def test_every_half_year_on_disk_is_read_into_one_series(folder):
     assert (series.index[1:] - series.index[:-1] == pd.Timedelta(hours=1)).all()
     assert series.index.is_unique and series.index.name == "ts_utc"
     assert series.name == "operational" and series.dtype == "float64"
+    # 00:00 Central Daylight Time on 1 July is 05:00 UTC.
     assert series.loc[utc("2025-07-01 05:00")] == 10000  # the first hour of the second file
 
 
@@ -592,6 +736,7 @@ def test_no_eia_files_says_how_to_get_them(folder):
     assert str(caught.value) == expected
 
 
+# The command that the refusals below give for a half-year of 2025, as they print it.
 FETCH_2025 = "`uv run dfwload download --only eia --years 2025`"
 JUL_DEC = "EIA930_SUBREGION_2025_Jul_Dec.csv"  # the uncompressed copy of three_half_years
 
@@ -615,6 +760,7 @@ def test_both_copies_in_a_folder_are_refused_with_which_one_to_delete(folder):
 def test_other_files_in_a_half_year_folder_are_named_to_be_moved_out(folder):
     three_half_years(folder)
     inside = folder / "2025_Jul_Dec"
+    # The settings file that Windows may put in a folder, and a second download.
     (inside / "desktop.ini").write_bytes(b"[.ShellClassInfo]\n")
     (inside / "a second download.csv").write_bytes(b"x")
     (inside / "old").mkdir()  # a folder in there is not counted
@@ -702,6 +848,8 @@ def test_a_file_that_the_system_will_not_let_be_read_is_refused_by_name(folder, 
     real = Path.read_bytes
 
     def read_bytes(self):
+        """Path.read_bytes, but the locked file cannot be read."""
+        # 13 is the error number that goes with "Permission denied" (errno.EACCES).
         if self == locked:  # as Windows answers while another program holds the file
             raise PermissionError(13, "Permission denied", str(self))
         return real(self)
@@ -763,6 +911,8 @@ def test_only_the_newest_half_year_may_be_incomplete(folder):
     assert len(eia.read_operational(folder)) == 200  # the newest: fine
     put(folder, 2025, "Jul_Dec", half_year(2025, "Jul_Dec", 24))
     # EIA has finished that half-year since, so the refusal says how to get the whole file.
+    # The last of its 200 hours, hour number 199, starts 8 days and 7 hours after 06:00 UTC
+    # on 1 January 2025.
     assert refusal(folder) == (
         "EIA930_SUBREGION_2025_Jan_Jun.csv.gz: North Central's rows stop at the hour starting "
         "2025-01-09 13:00 UTC, but 2025_Jan_Jun runs to the hour starting 2025-07-01 04:00 UTC, "

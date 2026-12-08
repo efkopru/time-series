@@ -41,6 +41,73 @@ in full by the parser that will read it later, all before it is stored. It is
 only ever parsed as data, and nothing inside it is followed, with one exception:
 the yearly file links on ERCOT's own archive page. (EIA's file list only says
 which half-years exist; the address of each file is built here.)
+
+How it is run: `uv run dfwload download [--years FIRST-LAST] [--only
+ercot|weather|census|eia] [--force]`. The command line (cli.py) calls
+download_all below, with the years from config.FIRST_YEAR to the current year
+unless --years names others. Nothing else in the package contacts a site:
+`uv run dfwload build` reads data/raw/ercot, openmeteo and census, and
+`uv run dfwload compare` reads data/raw/ercot, eia and the manifest.
+
+Where the addresses come from. The fixed ones are in config, under "sources",
+and the others are read or built from them:
+
+    ERCOT       config.ERCOT_ARCHIVE_PAGE lists the yearly files. The address of
+                each file is read from that page on every run
+                (find_archive_links), because it cannot be built.
+    Open-Meteo  config.OPEN_METEO_ERA5_META_URL says how far ERA5 reaches;
+                weather_url builds the request for one year on
+                config.OPEN_METEO_ARCHIVE_URL.
+    Census      config.CENSUS_COUNTY_2010S_URL and config.CENSUS_COUNTY_2020S_URL.
+    EIA         config.EIA_FILE_LIST_URL names the files. A file's address is
+                config.EIA_SIX_MONTH_FILES_URL plus the name eia.file_name gives.
+
+The address that a file on disk came from is in its manifest entry.
+
+manifest.json is one JSON object. A key is a file's path under data/raw, with
+forward slashes, and its value has these fields (_store writes them):
+
+    url               the address the file was asked for at, query included
+    fetched_at_utc    when it was saved, by this computer's clock, in UTC
+                      (such as 2026-12-04T16:40:55Z)
+    bytes, sha256     the size and the SHA-256 hash of the file as it is on disk
+                      (for a file kept compressed: of the compressed file)
+    last_modified,    those two headers of the answer, as sent, if they were
+    etag              sent. A later run that asks for an ERCOT or EIA file again,
+                      at the same address and without --force, sends them back
+                      to ask whether the file has changed, if the copy on disk
+                      is still intact
+    content_encoding  "gzip" for a file kept compressed; left out otherwise
+
+On 4 and 5 December 2026 ERCOT and EIA sent both headers, the Census Bureau a
+Last-Modified date only, and Open-Meteo neither.
+
+What a second run gives. A run stores a file only when it has fetched one, and
+rewrites the manifest only then: a file that is skipped, or that the server
+calls unchanged, keeps its bytes and its manifest entry. The manifest is written
+with sorted keys, so its bytes depend on its entries and not on the order of the
+downloads. The files themselves are the servers' bytes, and those are not fixed:
+ERCOT adds to the current year's file and has replaced older ones, EIA writes
+every file anew each day, the newest months of ERA5 are preliminary, and every
+Open-Meteo answer carries a field that changes from one answer to the next
+(generationtime_ms), so two answers with the same weather need not be the same
+bytes. Only the two Census files are fixed publications. The sha256 in the
+manifest says which bytes were fetched. A plain download fetches a file that no
+longer has them again. `uv run dfwload compare` names such a file among ERCOT's
+and EIA's, next to the dates it takes from the manifest (last_modified for
+ERCOT's files, fetched_at_utc for EIA's). The build does not read the manifest.
+
+How each source tells the time is the business of its reader (ercot.py, eia.py,
+weather.py, population.py). Here it only decides what is asked for: ERCOT's
+files go by calendar year of Central time, Open-Meteo's by calendar year of UTC,
+EIA's by half-year of Central time. The only clock read is this computer's, in
+UTC: for the current year (cli.py), for the month in EIA's acknowledgment and
+for fetched_at_utc.
+
+In README.md: "Getting and refreshing the data" (with "What a full download
+fetches", "Refreshing", "Extending the comparison with EIA's data", "When a site
+says no" and "Interrupting a command"), "What is where", and "Sources, licences
+and attribution" for the terms of each source.
 """
 
 from __future__ import annotations
@@ -69,11 +136,22 @@ from dfwload import config, eia, ercot, population, weather
 # build needs; EIA only when named.
 SOURCES: tuple[str, ...] = ("ercot", "weather", "census", "eia")
 
+# The visible text of the link to one year's file on ERCOT's archive page, such as
+# "2026 ERCOT Hourly Load Data". The download of 4 December 2026 found the files of 2012
+# to 2026 by it, and tests/test_ercot.py keeps anchors copied from the page.
 _ARCHIVE_LINK_TEXT = re.compile(r"(\d{4}) ERCOT Hourly Load Data")
+# The file names a link may end in: a letter or a digit, then letters, digits, dots,
+# underscores and hyphens, ending in .zip or .xls in any letter case. The names served so
+# far fit, from 2012_ercot_hourly_load_data.xls to Native_Load_2026.zip. The name becomes a
+# file name under data/raw, so nothing that could point out of the year's folder is let
+# through.
 _ARCHIVE_FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.(zip|xls)", re.IGNORECASE)
 _PARTIAL = ".partial"  # the folder under data/raw where files are written first
+# How read_manifest ends each message about a damaged manifest. compare.py cuts this ending
+# off when it passes such a message on, so the two share the wording.
 _START_AFRESH = "delete it; the next run fetches everything again"
-_GZIP_MAGIC = b"\x1f\x8b"
+_GZIP_MAGIC = b"\x1f\x8b"  # the two bytes every gzip file starts with
+# The byte order mark: three bytes that some programs put at the start of UTF-8 text.
 _UTF8_BOM = b"\xef\xbb\xbf"
 _SNIFFED_BYTES = 4096  # how much of the start of a body is looked at for a web page
 # EIA asks for a dated acknowledgment. The month is named from here: strftime's %b would
@@ -91,6 +169,11 @@ class Fetched:
 
     content_encoding is the compression still applied to `body`: "gzip" when the
     body was asked for with keep_gzip and came gzip-compressed, otherwise None.
+
+    url is the address as it was asked for. content_type, etag and last_modified
+    are the answer's Content-Type, ETag and Last-Modified headers as sent: ""
+    for a missing Content-Type, None for a missing one of the other two. _store
+    writes url, etag, last_modified and content_encoding into the manifest.
     """
 
     url: str
@@ -102,7 +185,21 @@ class Fetched:
 
 
 class Client:
-    """A deliberately tame HTTP client: one identity, a pause between calls, no retries."""
+    """A deliberately tame HTTP client: one identity, a pause between calls, no retries.
+
+    What a request sends: the User-Agent config.USER_AGENT; with `known`, the
+    two headers described under get; and what the requests library adds by
+    itself (with the packages in uv.lock: Accept: */*, Connection: keep-alive
+    and Accept-Encoding: gzip, deflate, which keep_gzip narrows to gzip). No
+    account, key or password is sent.
+    A cookie that a site sets is held in memory by the session and sent back
+    to that site for the rest of the run; none is kept on disk.
+
+    `session` and `sleep` are given by the tests (tests/test_weather.py,
+    tests/test_download_eia.py): a session with a fake transport mounted on it,
+    and the append of a list, which notes each pause instead of waiting. A run
+    of the command uses one Client for all its requests.
+    """
 
     def __init__(
         self,
@@ -114,6 +211,8 @@ class Client:
         # Any auth, even this one that adds nothing, keeps requests from sending netrc passwords.
         self._session.auth = lambda request: request
         self._sleep = sleep
+        # The host names already called in this run. A pause comes before every request to
+        # a host except the first; the first request to another host goes out at once.
         self._visited: set[str] = set()
 
     def get(
@@ -136,8 +235,13 @@ class Client:
         and keeps the body as it came over the wire: gzip-compressed (and then
         content_encoding says "gzip"), or plain if the server did not compress it.
         Any other compression stops the run before the body is read. `max_bytes`
-        limits the body as it comes over the wire (config.MAX_DOWNLOAD_BYTES
-        unless given).
+        limits the body while it is read (config.MAX_DOWNLOAD_BYTES unless
+        given), counted as it is kept: as sent with keep_gzip, and without it
+        after the compression is undone.
+
+        `pause` is in seconds; config has one for each site (README, "When a
+        site says no"). The Fetched that comes back names `url` as it was
+        asked for, which is what the manifest records.
         """
         limit = config.MAX_DOWNLOAD_BYTES if max_bytes is None else max_bytes
         host = urlsplit(url).netloc
@@ -145,6 +249,8 @@ class Client:
             self._sleep(pause)
         self._visited.add(host)
 
+        # The copy's ETag goes back as If-None-Match and its Last-Modified date as
+        # If-Modified-Since, each only if the manifest entry has it.
         validators = {}
         if known and known.get("etag"):
             validators["If-None-Match"] = known["etag"]
@@ -153,6 +259,11 @@ class Client:
         # Exactly gzip: the session would also offer deflate, which is not kept.
         headers = {**validators, "Accept-Encoding": "gzip"} if keep_gzip else validators
         coding = None
+        # The timeout, in seconds, bounds each wait for the server (for the connection and
+        # for the next piece of the answer), not the download as a whole. stream=True leaves
+        # the body unread until it is asked for below, piece by piece, so that one that is
+        # too large can be given up early. No redirect is followed: it is an answer other
+        # than 200, and stops the run like any refusal.
         try:
             with self._session.get(
                 url,
@@ -161,6 +272,8 @@ class Client:
                 stream=True,
                 allow_redirects=False,
             ) as response:
+                # 304: the copy on disk is still the server's. It is taken only as the answer
+                # to a conditional request; unasked, it is refused below like any other status.
                 if response.status_code == 304 and validators:
                     return None
                 if response.status_code != 200:
@@ -177,6 +290,8 @@ class Client:
                     chunks = response.raw.stream(65536, decode_content=False)
                 else:
                     chunks = response.iter_content(chunk_size=65536)
+                # Either way the body is read piece by piece (65,536 bytes are asked for at
+                # a time), and the reading stops once it is longer than `limit`.
                 body = _read_capped(chunks, url, limit)
         except (requests.RequestException, urllib3.exceptions.HTTPError) as exc:
             # The second kind comes from reading response.raw, which requests does not wrap.
@@ -205,8 +320,17 @@ def download_all(
     what is already on disk, and is the only way to let an ERCOT or EIA file
     replace a copy with more in it. The first refusal or unexpected answer
     raises DownloadError and nothing after it is requested.
+
+    `years` are calendar years and are gone through in rising order: years of
+    Central time for ERCOT, years of UTC for Open-Meteo, and for EIA the two
+    half-years of each. The Census files do not go by `years`. `only` is None
+    or one of SOURCES. `log` is given each line of the report; the command
+    line prints them.
     """
     years = sorted(years)
+    # One client for the whole run: it carries the identity and remembers which sites
+    # were already called. The sources come in a fixed order: the Census files, ERCOT,
+    # the weather (tests/test_download_eia.py holds the order of the calls).
     client = Client()
     if only in (None, "census"):
         download_census(force=force, client=client, log=log)
@@ -231,7 +355,9 @@ def download_ercot(
     to 2020, which all carry a Last-Modified date of 13 November 2021 (whether
     any values changed then is not known), no year's file has been replaced after
     early February of the next year. An older year that the page no longer lists
-    keeps its intact copy on disk.
+    keeps its intact copy on disk. (The dates are the Last-Modified headers that
+    data/raw/manifest.json recorded on 4 December 2026: the files of 2021 to 2025
+    were last modified between 7 January and 4 February of the next year.)
 
     Every file that arrives is read in full before it is stored (see
     _check_yearly_file). So a download cannot put a file into data/raw that the
@@ -245,6 +371,9 @@ def download_ercot(
         f"({config.ERCOT_TERMS_URL}) state that using the site constitutes acceptance of "
         "them; read them before relying on this download."
     )
+    # The page is asked for on every run and never stored. It is the one answer that is
+    # meant to be a web page, so it does not go through _fetch_file, which refuses those.
+    # Only its links are used: a byte that is not UTF-8 is replaced, not held against it.
     page = client.get(config.ERCOT_ARCHIVE_PAGE, pause=config.ERCOT_PAUSE_SECONDS)
     links = find_archive_links(page.body.decode("utf-8", errors="replace"))
     if not links:
@@ -271,6 +400,8 @@ def download_ercot(
             raise DownloadError(f"ercot {year}: the archive page has no file for this year")
         url, name = links[year], _archive_file_name(links[year])
         cached = None if force else intact
+        # Without `force`, an older year with an intact copy stops here. The two newest on
+        # the page, `newest` and the year before it, go on to be asked for again.
         if cached and year < newest - 1:
             log(f"ercot {year}: already on disk ({cached[0].name})")
             continue
@@ -281,6 +412,9 @@ def download_ercot(
         # A file under the server's name is about to be overwritten even when other
         # files sit beside it, so it is not given up for a shorter one either.
         guarded = held or (folder / name if (folder / name).is_file() else None)
+        # `complete`: every year but the newest on the page must hold all of its hours.
+        # `known`: the request is conditional only if the intact copy came from this very
+        # address, as the ETag of a file from another address says nothing about this one.
         fetched = _fetch_file(
             client,
             url,
@@ -315,11 +449,17 @@ def find_archive_links(html: str) -> dict[int, str]:
     anchors.feed(html)
     links: dict[int, str] = {}
     for href, text in anchors.found:
+        # Stripped first: the text of the 2022 link ends in a space. That link is also
+        # written without the site (/files/docs/...), which urljoin completes from the
+        # page's own address. tests/test_ercot.py keeps both as the page had them.
         match = _ARCHIVE_LINK_TEXT.fullmatch(text.strip())
         if not match or int(match[1]) < config.FIRST_YEAR:
             continue
         year, url = int(match[1]), urljoin(config.ERCOT_ARCHIVE_PAGE, href)
+        # Called for its refusal only: a link that is not plainly a yearly file on ERCOT's
+        # site stops the run here, before anything is asked of it.
         _archive_file_name(url)
+        # The same link twice is one link; two different files for one year are refused.
         if links.setdefault(year, url) != url:
             raise DownloadError(f"the ERCOT archive page links two different files for {year}")
     return links
@@ -331,8 +471,9 @@ def download_weather(
     """Fetch one weather file per year, skipping years that are already complete on disk.
 
     Open-Meteo says in a small metadata file how far ERA5 reaches. A year that
-    was fetched before ERA5 had all of it ends in nulls, so it is fetched again
-    on every run until it is whole. After that it is never asked for again,
+    was fetched before ERA5 had all of it stops short of 31 December (the
+    request ends on the last day ERA5 had), or ends in nulls, so it is fetched
+    again on every run until it is whole. After that it is never asked for again,
     unless config now asks for something else (another model, a moved point, a
     new variable): then the year is fetched again, so that no year is left
     from another source than the others.
@@ -342,6 +483,9 @@ def download_weather(
         f"({config.OPEN_METEO_LICENCE_URL}); the free API is for non-commercial use "
         f"({config.OPEN_METEO_TERMS_URL})."
     )
+    # The metadata is asked for on every run and never stored; only its data_end_time is
+    # used. The hour before that end is the last one ERA5 has, and its day, in UTC, is the
+    # last day to ask for.
     meta = client.get(config.OPEN_METEO_ERA5_META_URL, pause=config.OPEN_METEO_PAUSE_SECONDS)
     last_day = (_era5_end(meta.body) - timedelta(hours=1)).date()
     log(
@@ -384,6 +528,13 @@ def weather_url(year: int, last_day: date) -> str:
     timezone=GMT gives UTC stamps, the only choice that survives daylight saving;
     the unit parameters match the units promised by the processed column names.
     The year stops at `last_day`, the last day ERA5 has anything for.
+
+    start_date and end_date are days of UTC, as timezone=GMT makes them: the
+    answer runs from 00:00 UTC on 1 January to 23:00 UTC on end_date.
+    download_weather compares this address, as text, with the one in the
+    manifest, so any change to it (a parameter, their order, the way a number
+    is written) fetches every year again. safe=',' leaves the commas of the
+    lists as they are, not written as %2C.
     """
     params = {
         "latitude": ",".join(str(county.lat) for county in config.COUNTIES),
@@ -405,6 +556,11 @@ def download_census(*, force: bool, client: Client, log: Callable[[str], None] =
     """Fetch the two county population files, unless they are already on disk.
 
     They are fixed publications: they only change when config names a newer vintage.
+    A copy counts as on disk if it is intact (its bytes have the hash that the
+    manifest recorded) and came from the address config gives now. It is then
+    not asked for at all, not even with a conditional request. A new address in
+    config fetches the file again, and the new file takes the place of the copy
+    that the manifest lists in that folder (_store).
     """
     manifest = read_manifest()
     for url, folder, name, parse in (
@@ -472,6 +628,7 @@ def download_eia(
         f'Information Administration ({_MONTHS[now.month - 1]} {now.year})" '
         f"({config.EIA_TERMS_URL})."
     )
+    # The list is asked for on every run and never stored: data/raw holds no copy of it.
     listing = _fetch_file(
         client, config.EIA_FILE_LIST_URL, pause=config.EIA_PAUSE_SECONDS, check=eia.parse_file_list
     )
@@ -580,7 +737,12 @@ def read_manifest() -> dict[str, dict]:
 
 
 class _Anchors(HTMLParser):
-    """Collect the address and the visible text of every link on a page."""
+    """Collect the address and the visible text of every link on a page.
+
+    The text of a link is all the text inside it, that of nested tags included,
+    with character references such as &amp; already turned into characters. A
+    link without an href is passed over.
+    """
 
     def __init__(self) -> None:
         super().__init__()
@@ -654,9 +816,15 @@ def _check_yearly_file(
 
 
 def _era5_end(meta: bytes) -> datetime:
-    """The instant up to which ERA5 is published: the first hour that is NOT there yet."""
+    """The instant up to which ERA5 is published: the first hour that is NOT there yet.
+
+    data_end_time is a number of seconds since 1 January 1970 00:00 UTC; the
+    result is in UTC.
+    """
     try:
         return datetime.fromtimestamp(json.loads(meta)["data_end_time"], tz=UTC)
+    # Not JSON, or NaN (ValueError); no data_end_time (KeyError); not an object, or not a
+    # number (TypeError); a time outside what this computer can hold (OverflowError, OSError).
     except (ValueError, KeyError, TypeError, OverflowError, OSError) as exc:
         raise DownloadError(
             f"{config.OPEN_METEO_ERA5_META_URL}: no usable data_end_time ({exc!r})"
@@ -798,6 +966,8 @@ def _fetch_file(
     if fetched is None:
         return None
     if fetched.content_encoding == "gzip":
+        # wbits=31 reads the gzip format. At most 65,536 bytes of the body go in and at most
+        # _SNIFFED_BYTES come out: the start of the file, not the whole of it.
         try:
             start = zlib.decompressobj(wbits=31).decompress(fetched.body[:65536], _SNIFFED_BYTES)
         except zlib.error as exc:

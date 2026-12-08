@@ -10,6 +10,27 @@ of each year. No single file covers 2010 to today:
 
 The pipeline uses these numbers for one thing: weighting the weather of the
 four counties into a single series. Annual values are plenty for that.
+
+What is read and what is made. `uv run dfwload download` fetches the two files
+from config.CENSUS_COUNTY_2010S_URL and config.CENSUS_COUNTY_2020S_URL and keeps
+them as served, under the names the Census Bureau gives them (as config names
+them now):
+
+    data/raw/census/county_2010s/cc-est2020int-agesex-48.csv   the counties of Texas
+    data/raw/census/county_2020s/co-est2025-alldata.csv        every US county and state
+
+`uv run dfwload build` reads them (build.build_population), writes the table of
+combine() to data/processed/population_annual.parquet (64 rows as built on
+4 December 2026: four counties, 2010 to 2025) and turns it into weights with
+county_shares (build.build_dataset). The downloader runs parse_intercensal on
+the first file and parse_vintage on the second before it stores them. Nothing
+here writes a file or contacts a site.
+
+A `year` here is the year of a 1 July estimate. The build gives every hour the
+shares of the local (Central time) calendar year in which it starts.
+
+In README.md: "data/processed/population_annual.parquet" and "Sources, licences
+and attribution".
 """
 
 from __future__ import annotations
@@ -22,6 +43,8 @@ import pandas as pd
 
 from dfwload import config
 
+# The columns of the table that combine() returns, in the order in which
+# population_annual.parquet has them. README.md says what each one holds.
 COLUMNS: tuple[str, ...] = ("county", "fips", "year", "population", "source")
 # The files keep the names the Census Bureau gives them, on disk and in `source`.
 INTERCENSAL_FILE = config.CENSUS_COUNTY_2010S_URL.rsplit("/", 1)[-1]
@@ -29,9 +52,17 @@ VINTAGE_FILE = config.CENSUS_COUNTY_2020S_URL.rsplit("/", 1)[-1]
 
 # In the intercensal file YEAR is a code, not a year: 1 is the April 2010 base,
 # 2 to 11 are 1 July 2010 to 2019, and 12 is the April 2020 census count.
+# The file fetched on 4 December 2026 has one row for each county and each code
+# from 1 to 12. Only the ten July codes are read. A July code plus 2008 is its
+# year: 2 gives 2010 and 11 gives 2019.
 _FIRST_JULY_CODE, _LAST_JULY_CODE = 2, 11
 _CODE_TO_YEAR = 2008
+# The columns of the vintage file that hold a 1 July estimate, with the year in
+# the name: POPESTIMATE2020 to POPESTIMATE2025 in the file fetched on 4 December
+# 2026. No other column is read as a population (ESTIMATESBASE2020, for one, is not).
 _VINTAGE_COLUMN = re.compile(r"POPESTIMATE(\d{4})")
+# Five-digit state and county code -> county key ("48113" -> "dallas"), for the
+# four counties of config.COUNTIES. Rows of any other county are not kept.
 _KEY_BY_FIPS = {county.fips: county.key for county in config.COUNTIES}
 
 
@@ -40,7 +71,12 @@ class PopulationError(ValueError):
 
 
 def parse_intercensal(raw: bytes) -> pd.DataFrame:
-    """1 July estimates for 2010 to 2019 (fips, year, population) for the four counties."""
+    """1 July estimates for 2010 to 2019 (fips, year, population) for the four counties.
+
+    `raw` is the file as served. It is long: one row per county and YEAR code,
+    with the total population in POPESTIMATE. Its other value columns (that
+    total by sex and by age group, and median ages) are not read.
+    """
     rows = _county_rows(raw, ("YEAR", "POPESTIMATE"), "intercensal file")
     code = _whole_numbers(rows["YEAR"], "YEAR")
     july = code.between(_FIRST_JULY_CODE, _LAST_JULY_CODE)
@@ -85,6 +121,8 @@ def combine(intercensal: pd.DataFrame, vintage: pd.DataFrame) -> pd.DataFrame:
         ignore_index=True,
     )
     table["county"] = table["fips"].map(_KEY_BY_FIPS)
+    # The two files do not overlap: 2010 to 2019 from the first, 2020 on from the
+    # second. The check below refuses a year with two estimates like a missing one.
     years = range(int(table["year"].min()), int(table["year"].max()) + 1)
     for county in config.COUNTIES:
         have = sorted(table.loc[table["fips"] == county.fips, "year"])
@@ -93,6 +131,8 @@ def combine(intercensal: pd.DataFrame, vintage: pd.DataFrame) -> pd.DataFrame:
                 f"{county.name}: expected one estimate for each year {years.start} to "
                 f"{years[-1]}, found {have}"
             )
+    # Sorted by county key and year, so the rows come in the same order on every
+    # run, whatever order the files list the counties in.
     return table.sort_values(["county", "year"], ignore_index=True)[list(COLUMNS)]
 
 
@@ -103,8 +143,16 @@ def county_shares(population: pd.DataFrame, years: Iterable[int]) -> pd.DataFram
     newest estimate reuses the newest one: the estimate for a year is only
     published the following spring, and the shares move by a fraction of a
     percentage point per year, so holding them is a small and honest error.
+
+    The evidence, as of 4 December 2026: the Vintage 2025 file was last modified
+    on 26 March 2026 (its Last-Modified header in data/raw/manifest.json), and in
+    the table built that day no share moves by more than 0.67 percentage points
+    from one year to the next (Dallas, 2020 to 2021). This function, given that
+    table and the years 2010 to 2025, shows every share.
     """
     counts = population.pivot(index="year", columns="county", values="population")
+    # In the order of config.COUNTY_KEYS, not the alphabetical order pivot gives:
+    # build.build_dataset multiplies the shares with the county columns by position.
     counts = counts[list(config.COUNTY_KEYS)]
     shares = counts.div(counts.sum(axis=1), axis=0)
     wanted = sorted({int(year) for year in years})
@@ -132,6 +180,7 @@ def _county_rows(raw: bytes, needed: tuple[str, ...], what: str) -> pd.DataFrame
     if missing:
         raise PopulationError(f"{what}: columns {missing} are missing")
     table = table[table["SUMLEV"] == "050"]  # 050 marks a county row (040 is a whole state)
+    # STATE has two digits and COUNTY three: "48" and "113" make "48113", Dallas County.
     table = table.assign(fips=table["STATE"] + table["COUNTY"])
     table = table[table["fips"].isin(list(_KEY_BY_FIPS))]
     absent = sorted(set(_KEY_BY_FIPS) - set(table["fips"]))
@@ -141,6 +190,11 @@ def _county_rows(raw: bytes, needed: tuple[str, ...], what: str) -> pd.DataFrame
 
 
 def _whole_numbers(text: pd.Series, what: str) -> pd.Series:
+    """A column of text as int64; `what` names it in the error if a cell is not a whole number.
+
+    A population with a decimal point, an empty cell or a word is refused, not
+    rounded or skipped: the files give people as whole numbers.
+    """
     try:
         return text.astype("int64")
     except (ValueError, TypeError) as exc:

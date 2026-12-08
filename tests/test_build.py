@@ -1,8 +1,25 @@
 """Building the processed tables: quality flags, population weights, the hourly dataset.
 
 Small hand-made inputs throughout, so every expected number can be checked in
-the head. The last part builds a complete miniature project (two days of load,
-three of weather) through the same entry points as the real pipeline.
+the head. The part headed "a complete miniature project" builds one (two days
+of load, three of weather) through the same entry points as the real pipeline.
+
+What is tested: dfwload.build (reading and applying the flags file, the
+dataset with its population-weighted weather, build_all and the way it replaces
+the four files), the parsers and the shares of dfwload.population, and, in the
+last part, the download of the two Census files and the command line in
+dfwload.cli.
+
+Nothing in data/ is read or written, so no test here is skipped. The miniature
+project is made in pytest's temporary folder, and the `project` fixture points
+config there. One test reads a file of the repository,
+reference/load_quality_flags.csv, to keep its rows in order. No test reaches
+the network (tests/conftest.py sees to that).
+
+How to run: `uv run pytest tests/test_build.py` for this file alone. The README
+describes the flags file under "reference/load_quality_flags.csv", the four
+processed files under "What is where", and what an interrupted or refused build
+leaves behind under "Interrupting a command".
 """
 
 from __future__ import annotations
@@ -23,17 +40,27 @@ import pytest
 
 from dfwload import build, cli, config, download, ercot, population, weather
 
+# Any warning fails the test that triggers it.
 pytestmark = pytest.mark.filterwarnings("error")
 
+# The four columns that the build needs of a flags file (build._FLAG_COLUMNS). The file in
+# reference/ has a fifth, source, which the build reads but does not use.
 FLAG_COLUMNS = ["start_local", "end_local", "quality", "note"]
 
 
 def utc(text: str) -> pd.Timestamp:
+    """The instant that `text`, such as "2021-03-13 06:00", names in UTC."""
     return pd.Timestamp(text, tz="UTC")
 
 
 def hourly_load(first_local: str, count: int) -> pd.DataFrame:
-    """A stretch of the load table; the North Central value of hour i is 10,000 + i."""
+    """A stretch of the load table; the North Central value of hour i is 10,000 + i.
+
+    `first_local` is the start of hour 0 on the wall clock of US Central time. The hours
+    after it follow one another in UTC, so a stretch across a clock change has the hours
+    that existed, as the real table does. ts_utc is the start of the hour, in microseconds
+    like the parquet files.
+    """
     start = pd.Timestamp(first_local, tz=config.LOCAL_TZ).tz_convert("UTC")
     ts_utc = pd.date_range(start, periods=count, freq="h").as_unit("us")
     return pd.DataFrame(
@@ -46,6 +73,12 @@ def hourly_load(first_local: str, count: int) -> pd.DataFrame:
 
 
 def flags(*rows: tuple[str, str, str, str]) -> pd.DataFrame:
+    """Windows for build.apply_quality_flags, one per tuple, in the order of FLAG_COLUMNS.
+
+    The two times become wall-clock times without a time zone, as build.read_quality_flags
+    returns them. The line numbers and the times as written, which that function adds for
+    its messages, are left out: applying the windows does not need them.
+    """
     table = pd.DataFrame(list(rows), columns=FLAG_COLUMNS)
     return table.assign(
         start_local=pd.to_datetime(table["start_local"]),
@@ -53,6 +86,7 @@ def flags(*rows: tuple[str, str, str, str]) -> pd.DataFrame:
     )
 
 
+# No window at all: every hour that has a value stays "ok".
 NO_FLAGS = flags()
 
 
@@ -148,6 +182,9 @@ def test_the_flags_file_in_the_repository_reads_cleanly():
     # Every row says what was measured and where the evidence is.
     assert (windows[["note", "source"]] != "").all(axis=None)
     uri = windows[windows["quality"] == "load_shed"].iloc[0]  # the February 2021 outages
+    # The two times pinned below: the first hour of the window is the one of ERCOT's first
+    # order to shed load (01:21 on 15 February), and its last hour the one in which ERCOT
+    # returned to normal operations (10:35 on 19 February). The note of the row gives both.
     span = (uri["start_local"], uri["end_local"])
     assert span == (pd.Timestamp("2021-02-15 01:00"), pd.Timestamp("2021-02-19 11:00")), (
         f"{config.QUALITY_FLAGS_CSV.name}: the first load_shed row runs from "
@@ -159,6 +196,8 @@ def test_the_flags_file_in_the_repository_reads_cleanly():
     )
 
 
+# Two rows in time order for the made-up flags files below: the outages of February 2021
+# with the two times that the test above pins, and a made-up window of one hour after them.
 OUTAGES = "2021-02-15 01:00,2021-02-19 11:00,load_shed,rotating outages,ERCOT"
 LATER = "2023-02-06 23:00,2023-02-07 00:00,suspect,wrong in the archive,ERCOT"
 
@@ -166,6 +205,7 @@ LATER = "2023-02-06 23:00,2023-02-07 00:00,suspect,wrong in the archive,ERCOT"
 @pytest.mark.parametrize(
     ("rows", "line"),
     [
+        # `line` is the line of the row that is out of place. The header is line 1.
         ([OUTAGES, LATER, "2019-08-10 00:00,2019-08-11 00:00,suspect,added at the end,me"], 4),
         ([OUTAGES, "2021-02-16 00:00,2021-02-16 01:00,suspect,an hour of it,me", LATER], 3),
         # The line of the file, as a text editor counts it: blank lines count, and so does
@@ -230,6 +270,9 @@ def test_the_outages_of_february_2021_split_around_an_hour_are_named_as_pinned(
 @pytest.mark.parametrize(
     ("row", "message"),
     [
+        # Each `row` is line 2 of a file, below the header. Each `message` is a pattern for
+        # pytest.raises(match=...), in which a dot stands for any one character: in the first
+        # it stands where the message has the square brackets of a list.
         (
             "2021-02-15 01:00,2021-02-15 03:00,dubious,x",
             "quality .'dubious'. is not one of .'load_shed', 'suspect', 'sources_disagree'.",
@@ -286,6 +329,9 @@ def test_a_mistake_in_the_flags_file_is_reported_with_its_line_and_value(tmp_pat
     )
 
 
+# Pieces of the made-up flags files below: the header, a sound row, a sound row whose quoted
+# note runs over two lines of the file, and a row whose start is not on the hour, which is
+# the mistake that the build has to place on its line.
 HEADER = "start_local,end_local,quality,note\n"
 SOUND = "2021-02-15 01:00,2021-02-15 03:00,suspect,x\n"
 TWO_LINE_NOTE = '2021-02-15 05:00,2021-02-15 06:00,suspect,"a note\nover two lines"\n'
@@ -300,6 +346,8 @@ OFF_THE_HOUR = "2021-02-15 03:21,2021-02-15 05:00,suspect,x\n"
         (HEADER + SOUND + "\t\n" + OFF_THE_HOUR, 4),
         (HEADER + TWO_LINE_NOTE + OFF_THE_HOUR, 4),
         ("\n" + HEADER + SOUND + "\n \n" + TWO_LINE_NOTE + OFF_THE_HOUR, 8),
+        # chr(0xFEFF) is the byte-order mark that Excel puts first; Excel also ends every
+        # line with a carriage return and a line feed.
         ((chr(0xFEFF) + HEADER + SOUND + "\n" + OFF_THE_HOUR).replace("\n", "\r\n"), 4),
         (
             "end_local,start_local,quality,note\n"
@@ -330,6 +378,8 @@ def test_a_mistake_is_reported_on_the_line_where_its_row_starts(tmp_path, text, 
 
 
 def test_a_window_that_ends_before_it_starts_is_quoted_as_written(tmp_path):
+    # The end is written without its leading zeros. The build reads it all the same, and
+    # the message quotes it as it stands in the file, on line 3: line 2 is blank.
     path = tmp_path / "flags.csv"
     path.write_bytes((HEADER + "\n2021-02-15 03:00,2021-2-15 1:00,suspect,x\n").encode())
     with pytest.raises(build.BuildError) as caught:
@@ -340,6 +390,7 @@ def test_a_window_that_ends_before_it_starts_is_quoted_as_written(tmp_path):
     )
 
 
+# A note with a comma in it and no double quotes around it: five fields under a header of four.
 COMMA_IN_NOTE = "2021-02-15 06:00,2021-02-15 08:00,suspect,a, b\n"
 
 
@@ -407,6 +458,7 @@ def test_a_flags_file_that_another_program_holds_unshared_is_to_be_closed_there(
     opened = Path.open
 
     def refused_by_the_system(self, *args, **options):
+        """Path.open, but the flags file is refused as if another program held it unshared."""
         if self == path:
             raise PermissionError(errno.EACCES, "Permission denied", str(self))
         return opened(self, *args, **options)
@@ -427,6 +479,7 @@ def test_a_flags_file_that_is_not_there_or_not_utf_8_gets_the_reason_and_no_advi
     # A file that is missing is not open in another program.
     assert str(caught.value) == f"flags.csv: cannot be read ({os.strerror(errno.ENOENT)})"
 
+    # The byte-order mark with which a file saved as UTF-16, low byte first, starts.
     path.write_bytes(b"\xff\xfe")
     with pytest.raises(build.BuildError) as caught:
         build.read_quality_flags(path)
@@ -478,12 +531,21 @@ def test_a_header_that_lost_a_name_is_named_before_the_rows_are_counted(tmp_path
 
 # --- population -----------------------------------------------------------------------------
 
+# County key -> five-digit state and county code, in the order of config.COUNTIES: Dallas,
+# Tarrant, Collin, Denton.
 FIPS = {county.key: county.fips for county in config.COUNTIES}
 
 
 def intercensal_csv(drop: str | None = None) -> bytes:
-    """Texas rows in the layout of the intercensal file; population = 1000 * code + county."""
+    """Texas rows in the layout of the intercensal file; population = 1000 * code + county.
+
+    The header is the first eight columns of the real file. `code` is the file's YEAR code
+    and `county` a number from 1 to 5 (see below). `drop` leaves out the rows of the county
+    with that five-digit code.
+    """
     lines = ["SUMLEV,STATE,COUNTY,STNAME,CTYNAME,YEAR,POPESTIMATE,POPEST_MALE"]
+    # County number 1 is 48001, a Texas county that is not one of the four: the parser has
+    # to leave it out. The four are numbers 2 to 5, in the order of config.COUNTIES.
     codes = {"48001": 1, **{fips: n for n, fips in enumerate(FIPS.values(), start=2)}}
     for fips, n in codes.items():
         if fips != drop:
@@ -493,7 +555,12 @@ def intercensal_csv(drop: str | None = None) -> bytes:
 
 
 def vintage_csv(years: range = range(2020, 2023)) -> bytes:
-    """Rows in the layout of the vintage file, Latin-1 like the real one."""
+    """Rows in the layout of the vintage file, Latin-1 like the real one.
+
+    The estimate of county number n for a year is 100 * (year - 2000) + n, with the four
+    counties numbered 2 to 5 as in intercensal_csv. The row of the state (SUMLEV 040) and
+    a county of another state come first; the parser has to leave both out.
+    """
     header = "SUMLEV,REGION,DIVISION,STATE,COUNTY,STNAME,CTYNAME,ESTIMATESBASE2020,"
     header += ",".join(f"POPESTIMATE{year}" for year in years) + ",NPOPCHG2020"
     lines = [header, "040,3,7,48,000,Texas,Texas,1," + ",".join("9" for _ in years) + ",0"]
@@ -538,7 +605,7 @@ def test_the_two_files_join_into_one_table_per_county_and_year():
         population.parse_intercensal(intercensal_csv()), population.parse_vintage(vintage_csv())
     )
     assert list(table.columns) == ["county", "fips", "year", "population", "source"]
-    assert len(table) == 4 * 13
+    assert len(table) == 4 * 13  # four counties, 2010 to 2022
     assert sorted(table["county"].unique()) == sorted(config.COUNTY_KEYS)
     assert not table.duplicated(["county", "year"]).any()
     sources = table.groupby("source")["year"].agg(["min", "max"])
@@ -547,11 +614,14 @@ def test_the_two_files_join_into_one_table_per_county_and_year():
 
 
 def test_a_census_file_without_one_of_the_counties_is_refused():
+    # 48439 is Tarrant County.
     with pytest.raises(population.PopulationError, match="no rows for county codes .'48439'."):
         population.parse_intercensal(intercensal_csv(drop="48439"))
 
 
 def test_a_gap_between_the_two_census_files_is_refused():
+    # The intercensal rows end in 2019 and the vintage rows start in 2021 here: 2020 is in
+    # neither file.
     with pytest.raises(population.PopulationError, match="expected one estimate for each year"):
         population.combine(
             population.parse_intercensal(intercensal_csv()),
@@ -591,6 +661,7 @@ def weather_table(first_utc: str, count: int) -> pd.DataFrame:
     """Weather as Open-Meteo stamps it, the same in all four counties except for temperature.
 
     Rain stamped on hour number i is i, sunshine is 100 i, temperature is fixed per county.
+    `first_utc` is the stamp of hour number 0, and every other weather column holds 0.
     """
     stamps = pd.date_range(first_utc, periods=count, freq="h", tz="UTC").as_unit("us")
     frames = []
@@ -606,6 +677,11 @@ def weather_table(first_utc: str, count: int) -> pd.DataFrame:
 
 
 def dataset_for(load: pd.DataFrame, weather_hours: tuple[str, int], by_year: dict) -> pd.DataFrame:
+    """The dataset that the build makes of `load`, with no window in the flags file.
+
+    `weather_hours` is the first stamp (UTC) and the number of hours of weather_table, and
+    `by_year` the population given to people().
+    """
     marked = build.apply_quality_flags(load, NO_FLAGS)
     return build.build_dataset(marked, weather_table(*weather_hours), people(by_year))
 
@@ -613,6 +689,7 @@ def dataset_for(load: pd.DataFrame, weather_hours: tuple[str, int], by_year: dic
 def test_dataset_has_exactly_the_promised_columns():
     load = hourly_load("2021-01-01 00:00", 3)
     dataset = dataset_for(load, ("2021-01-01 00:00", 24), {2021: (1, 1, 1, 1)})
+    # The columns of the README's table under "data/processed/dataset_hourly.parquet", in order.
     assert list(dataset.columns) == [
         "ts_utc",
         "ts_local",
@@ -653,7 +730,7 @@ def test_years_after_the_last_estimate_use_the_last_weights():
     load = hourly_load("2023-06-01 00:00", 2)
     by_year = {2020: (100, 100, 100, 100), 2021: (400, 200, 200, 200)}
     dataset = dataset_for(load, ("2023-06-01 00:00", 24), by_year)
-    assert dataset["temp_c"].tolist() == pytest.approx([22.0, 22.0])
+    assert dataset["temp_c"].tolist() == pytest.approx([22.0, 22.0])  # the shares of 2021
 
 
 def test_rain_and_sunshine_come_from_the_stamp_at_the_end_of_the_hour():
@@ -683,6 +760,11 @@ def test_weather_that_starts_after_the_load_is_refused():
 
 # --- a complete miniature project ---------------------------------------------------------------
 
+# An .xlsx workbook is a zip of XML files. These are the four that say what the zip holds and
+# where its one sheet is, the same in every workbook made here; xlsx() adds the sheet. ERCOT's
+# own Native_Load_2021.xlsx has these four, with the same namespace addresses, and more parts
+# (among them styles, a theme and a table of shared strings) that calamine, the reader the
+# build uses, does without.
 XLSX_PARTS = {
     "[Content_Types].xml": (
         '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
@@ -714,6 +796,7 @@ XLSX_PARTS = {
 
 
 def zipped(members: dict[str, str | bytes]) -> bytes:
+    """A zip file, made in memory, with one member for each name and its content."""
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, content in members.items():
@@ -725,6 +808,7 @@ def xlsx(rows: list[list]) -> bytes:
     """The smallest workbook Excel readers accept: one sheet, text and number cells."""
 
     def cell(value) -> str:
+        """One cell. Text is written inside the cell (inlineStr): no table of shared strings."""
         if value is None:
             return "<c/>"
         if isinstance(value, str):
@@ -743,10 +827,17 @@ def ercot_zip(hours: int, wrong_total_in_row: int | None = None) -> bytes:
     """The first `hours` hours of 2021 as ERCOT would post them: an .xlsx inside a zip.
 
     Every zone holds 100 + i in hour i, except that hour 30 has no values at all.
+    The ERCOT column holds the sum of the eight zones, except in the hour given as
+    `wrong_total_in_row`, where it is 500 MW more. Hours are counted from 0, and hour i is
+    on sheet row i + 2. The zone headers are those of the files from 2017 on, and the hour
+    labels are text, as in those files. The zip and the workbook inside it have the names
+    of ERCOT's own 2021 file.
     """
     header = ["Hour Ending", "COAST", "EAST", "FWEST", "NORTH", "NCENT", "SOUTH", "SCENT", "WEST"]
     rows: list[list] = [[*header, "ERCOT"]]
     for i in range(hours):
+        # Labelled by the end of the hour, as ERCOT does: 01:00 to 24:00 of the local day on
+        # which the hour starts. That is enough for January, which has no clock change.
         label = f"01/{1 + i // 24:02d}/2021 {1 + i % 24:02d}:00"
         zone, total = 100.0 + i, 8 * (100.0 + i)
         if i == wrong_total_in_row:
@@ -756,12 +847,19 @@ def ercot_zip(hours: int, wrong_total_in_row: int | None = None) -> bytes:
 
 
 def open_meteo_json(first_utc: str, count: int) -> bytes:
-    """A four-county answer; every variable of county number c is 10 c + 1 in every hour."""
+    """A four-county answer; every variable of county number c is 10 c + 1 in every hour.
+
+    Counties are numbered from 0 in the order of config.COUNTIES, so Dallas holds 1, Tarrant
+    11, Collin 21 and Denton 31. `first_utc` is the first of `count` hourly stamps, in UTC.
+    """
     times = pd.date_range(first_utc, periods=count, freq="h").strftime("%Y-%m-%dT%H:%M")
+    # The three units that the reader of these files checks (weather._EXPECTED_UNITS).
     units = {"temperature_2m": "\N{DEGREE SIGN}C", "wind_speed_10m": "m/s", "precipitation": "mm"}
     locations = []
     for c, county in enumerate(config.COUNTIES):
         hourly = {variable: [10.0 * c + 1] * count for variable in config.WEATHER_VARIABLES}
+        # Among other things, the reader checks in each location the point asked for (to within
+        # one ERA5 cell), times in UTC, the units above, and a value of each variable per stamp.
         locations.append(
             {
                 "latitude": county.lat,
@@ -777,6 +875,9 @@ def open_meteo_json(first_utc: str, count: int) -> bytes:
 @pytest.fixture
 def project(tmp_path, monkeypatch):
     """A project folder with two days of load, three of weather, and a study that starts in 2021."""
+    # Every path of config that the build and the Census download read or write is pointed
+    # into pytest's temporary folder, so the project's own data/ and reference/ are untouched.
+    # monkeypatch puts config back as it was when the test ends.
     raw, processed = tmp_path / "data" / "raw", tmp_path / "data" / "processed"
     paths = {
         "RAW_DIR": raw,
@@ -798,6 +899,8 @@ def project(tmp_path, monkeypatch):
         monkeypatch.setattr(config, name, path)
     monkeypatch.setattr(config, "FIRST_YEAR", 2021)
 
+    # One raw file per source, each where the download would put it (see "raw file layout"
+    # in config), and a flags file with one window.
     files = {
         raw / "ercot" / "2021" / "Native_Load_2021.zip": ercot_zip(48),
         raw / "openmeteo" / "2021" / "era5.json": open_meteo_json("2021-01-01 00:00", 72),
@@ -830,8 +933,10 @@ def test_build_writes_the_four_files_with_the_promised_shapes(project):
     assert len(load) == 48
     assert str(load["ts_utc"].dtype) == "datetime64[us, UTC]"
     assert str(load["ts_local"].dtype) == "datetime64[us, America/Chicago]"
-    assert load["ts_utc"].iloc[0] == utc("2021-01-01 06:00")
-    assert load["north_central"].iloc[5] == 105.0
+    assert load["ts_utc"].iloc[0] == utc("2021-01-01 06:00")  # 00:00 CST on 1 January
+    assert load["north_central"].iloc[5] == 105.0  # 100 + i in hour i (see ercot_zip)
+    # The window of the fixture covers the hours that start at 10:00 and 11:00 on 1 January,
+    # and hour 30 of ercot_zip has no values.
     assert load["quality"].value_counts().to_dict() == {"ok": 45, "suspect": 2, "missing": 1}
     assert load.loc[load["quality"] == "suspect", "ts_local"].dt.hour.tolist() == [10, 11]
     assert load.loc[30, list(config.ZONES)].isna().all() and load.loc[30, "quality"] == "missing"
@@ -843,14 +948,15 @@ def test_build_writes_the_four_files_with_the_promised_shapes(project):
 
     people_table = pd.read_parquet(config.POPULATION_PARQUET)
     assert list(people_table.columns) == ["county", "fips", "year", "population", "source"]
-    assert len(people_table) == 4 * 13
+    assert len(people_table) == 4 * 13  # four counties, 2010 to 2022
 
     dataset = pd.read_parquet(config.DATASET_PARQUET)
     assert len(dataset) == 48 and dataset["ts_utc"].tolist() == load["ts_utc"].tolist()
     assert dataset["load_mw"].iloc[5] == 105.0 and np.isnan(dataset["load_mw"].iloc[30])
     assert dataset["quality"].tolist() == load["quality"].tolist()
-    assert dataset["temp_c_tarrant"].iloc[0] == 11.0
+    assert dataset["temp_c_tarrant"].iloc[0] == 11.0  # county number 1 of open_meteo_json
     # Shares in 2021 are 2102, 2103, 2104, 2105 out of 8414 (see vintage_csv).
+    # The temperatures of the four counties are 1, 11, 21 and 31 (see open_meteo_json).
     expected = (1 * 2102 + 11 * 2103 + 21 * 2104 + 31 * 2105) / 8414
     assert dataset["temp_c"].tolist() == pytest.approx([expected] * 48)
     assert dataset.drop(columns="load_mw").notna().all(axis=None)
@@ -930,6 +1036,8 @@ def test_missing_or_surplus_raw_files_are_explained(project):
 
 
 def test_a_year_missing_in_the_middle_is_named(project):
+    # What the two files hold does not matter: the gap between the folders is found before
+    # any file is read.
     for year in ("2019", "2021"):
         folder = config.RAW_WEATHER_DIR / year
         folder.mkdir(exist_ok=True)
@@ -970,6 +1078,8 @@ def test_windows_that_cover_no_hour_are_named_but_not_refused(project):
     assert config.LOAD_PARQUET.exists()
 
 
+# The header of reference/archive_vs_operational_daily.csv. Of the rows below it, the build
+# reads one thing only: the day at the start of the last line that is not blank.
 COMPARISON_HEADER = b"day,paired_hours,ratio,eligible,usual,deviation,flagged\n"
 
 
@@ -1057,6 +1167,11 @@ def test_an_interrupted_build_leaves_the_files_of_the_last_complete_one(project,
     to_parquet = pd.DataFrame.to_parquet
 
     def stopped_at_the_third_file(table, path, **options):
+        """DataFrame.to_parquet, except that Ctrl+C comes before the third file is written.
+
+        The first two of the four new files are then on disk under their temporary names,
+        which the build has to clear away.
+        """
         if len(written) == 2:
             raise KeyboardInterrupt
         written.append(path)
@@ -1072,6 +1187,8 @@ def test_an_interrupted_build_leaves_the_files_of_the_last_complete_one(project,
     assert config.LOAD_PARQUET.read_bytes() != before["load_hourly.parquet"]
 
 
+# The names of the four processed files, in the order in which sorted() puts them: what
+# data/processed holds after a build that left nothing else behind.
 PROCESSED_FILES = [
     "dataset_hourly.parquet",
     "load_hourly.parquet",
@@ -1114,6 +1231,7 @@ def replace_except(stopped, error, after: bool = False):
 
 
 def access_denied() -> PermissionError:
+    """A refusal by the system to move a file; the build's messages quote its text."""
     return PermissionError(errno.EACCES, "Access is denied")
 
 
@@ -1141,6 +1259,7 @@ def test_a_file_another_program_holds_open_stops_the_build_and_changes_nothing(
     assert config.LOAD_PARQUET.read_bytes() != before["load_hourly.parquet"]
 
 
+# What a made-up .old file holds, so that a test can tell that the build left it as it was.
 CRASHED = b"from a build that crashed"
 
 
@@ -1193,6 +1312,9 @@ def test_a_copy_left_by_a_crashed_build_is_not_blamed_for_a_move_that_spares_it(
 @pytest.mark.parametrize(
     ("source", "error", "after"),
     [
+        # `source` names the file whose move is stopped: a name ending in .partial is a new
+        # file on its way in, a plain name a file of the last build on its way aside. With
+        # `after`, the move is made and the error comes just after it (see replace_except).
         ("dataset_hourly.parquet.partial", access_denied, False),
         ("dataset_hourly.parquet", KeyboardInterrupt, False),
         ("weather_hourly.parquet.partial", KeyboardInterrupt, False),
@@ -1255,6 +1377,7 @@ def test_a_read_only_file_is_not_replaced_and_the_build_says_so(project, monkeyp
     access = os.access
 
     def load_file_read_only(path, mode, **options):
+        """os.access, except that the load file is said not to be writable."""
         if Path(path) == config.LOAD_PARQUET and mode & os.W_OK:
             return False
         return access(path, mode, **options)
@@ -1277,6 +1400,7 @@ def test_a_copy_of_the_last_build_that_cannot_be_deleted_is_named(project, monke
     unlink = Path.unlink
 
     def held_open(self, missing_ok=False):
+        """Path.unlink, except that the copy of the last load file cannot be deleted."""
         if self.name == "load_hourly.parquet.old":
             raise PermissionError(errno.EACCES, "Access is denied", str(self))
         unlink(self, missing_ok=missing_ok)
@@ -1304,6 +1428,7 @@ def test_several_copies_that_cannot_be_deleted_are_named_together(project, monke
     unlink = Path.unlink
 
     def held_open(self, missing_ok=False):
+        """Path.unlink, except that the two copies named in `held` cannot be deleted."""
         if self.name in held:
             raise PermissionError(errno.EACCES, "Access is denied", str(self))
         unlink(self, missing_ok=missing_ok)
@@ -1331,6 +1456,13 @@ class FakeClient:
         self.asked: list[str] = []
 
     def get(self, url, *, pause, known=None):
+        """The answer kept for `url`, as download.Client.get returns one; no pause is made.
+
+        Every answer is called text/csv and has neither an ETag nor a Last-Modified date. An
+        address that is not in `answers` raises a KeyError, which fails the test. It takes
+        neither keep_gzip nor max_bytes: download._fetch_file passes those for EIA's
+        half-year files only.
+        """
         self.asked.append(url)
         return download.Fetched(url, self.answers[url], "text/csv", None, None)
 
@@ -1346,6 +1478,8 @@ def test_census_files_are_fetched_once_and_kept_under_their_own_names(project):
     client = FakeClient(answers)
     download.download_census(force=False, client=client, log=lambda line: None)
     assert client.asked == list(answers)
+    # Each file keeps the name it has in its address in config (population.VINTAGE_FILE,
+    # population.INTERCENSAL_FILE), and the manifest names it by its path under data/raw.
     saved = config.RAW_CENSUS_2020S_DIR / "co-est2025-alldata.csv"
     assert saved.read_bytes() == vintage_csv()
     manifest = json.loads(config.MANIFEST_JSON.read_text(encoding="utf-8"))
@@ -1360,6 +1494,7 @@ def test_census_files_are_fetched_once_and_kept_under_their_own_names(project):
 
 
 def test_a_census_answer_that_is_not_the_table_is_not_saved(project):
+    # FakeClient calls every answer text/csv, so the web page is known by how its body starts.
     for path in config.RAW_CENSUS_2010S_DIR.iterdir():
         path.unlink()
     client = FakeClient(
@@ -1379,6 +1514,8 @@ def test_download_command_passes_years_and_options_on(monkeypatch):
     assert cli.main(["download", "--years", "2020"]) == 0
     assert cli.main(["download"]) == 0
 
+    # Both ends of --years are included; without it the years run from config.FIRST_YEAR to
+    # the current year (UTC).
     assert calls[0] == (range(2015, 2018), "weather", True)
     assert calls[1] == (range(2020, 2021), None, False)
     years, only, force = calls[2]
@@ -1388,6 +1525,9 @@ def test_download_command_passes_years_and_options_on(monkeypatch):
 
 @pytest.mark.parametrize("years", ["2011-2015", "2020-2019", "2012-2999", "twenty", "2012-"])
 def test_download_command_refuses_years_outside_the_study_window(years, capsys):
+    # In turn: a start before config.FIRST_YEAR (2012), the last year before the first, an
+    # end after the current year, and two that read neither as a year nor as FIRST-LAST. 2 is
+    # the exit code for a command line that could not be read (README, "When a site says no").
     with pytest.raises(SystemExit) as stopped:
         cli.main(["download", "--years", years])
     assert stopped.value.code == 2
@@ -1408,7 +1548,7 @@ def test_ctrl_c_ends_the_command_quietly(monkeypatch, capsys):
         raise KeyboardInterrupt
 
     monkeypatch.setattr(download, "download_all", interrupted)
-    assert cli.main(["download"]) == 130
+    assert cli.main(["download"]) == 130  # the exit code of every command after Ctrl+C
     assert "interrupted" in capsys.readouterr().err
 
 
@@ -1424,6 +1564,8 @@ def test_ctrl_c_during_a_build_says_to_build_again(monkeypatch, capsys):
 def test_text_that_the_console_cannot_show_does_not_stop_the_command(monkeypatch):
     # A redirected stdout on Windows has a code page without most letters, and a folder
     # name in a printed path can hold any of them.
+    # Code page 1252 has no L with a stroke, the first letter of the folder name below, so
+    # the command prints the escape for it (a backslash, u and four digits) and goes on.
     console = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
     monkeypatch.setattr(sys, "stdout", console)
     monkeypatch.setattr(build, "build_all", lambda: print("wrote C:\\Users\\\u0141ukasz\\x"))

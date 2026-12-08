@@ -1,7 +1,18 @@
 """Shared constants: paths, the four counties, zone names and source URLs.
 
-Everything else in the package imports from here, so this is the one place to
-change the study window, the weather variables or where files live.
+Every module of the pipeline imports from here, and so does backtest.py, so this
+is the one place to change the study window, the weather variables or where
+files live.
+
+Nothing is read or written here and no site is contacted. Importing the module
+looks at one thing outside it, the environment variable DFWLOAD_ROOT (see
+PROJECT_ROOT). No command runs this file: `uv run dfwload download`, `build` and
+`compare` all work with the values set here.
+
+README.md has the background: "What is where" for the folders and the tables,
+"Time" for the time zone, "Data quality" for the quality codes and the rule
+behind sources_disagree, "When a site says no" for the User-Agent and the
+pauses, and "Sources, licences and attribution" for the sources and their terms.
 """
 
 from __future__ import annotations
@@ -15,14 +26,19 @@ from pathlib import Path
 # --- paths -------------------------------------------------------------------
 # The project root is found from this file (src/dfwload/config.py -> root), which
 # is right for the editable install that `uv sync` makes. Set DFWLOAD_ROOT to
-# point somewhere else.
+# point somewhere else. The variable is read once, when this module is first
+# imported: a change after that has no effect. An empty value counts as not set.
 PROJECT_ROOT = Path(os.environ.get("DFWLOAD_ROOT") or Path(__file__).resolve().parents[2])
 
+# data/ is not in version control (.gitignore names it): `uv run dfwload download`
+# fills data/raw, and `uv run dfwload build` makes data/processed from it.
+# reference/ is in version control.
 DATA_DIR = PROJECT_ROOT / "data"
 RAW_DIR = DATA_DIR / "raw"
 PROCESSED_DIR = DATA_DIR / "processed"
 REFERENCE_DIR = PROJECT_ROOT / "reference"
 
+# One folder per source; "raw file layout" below says what each holds.
 RAW_ERCOT_DIR = RAW_DIR / "ercot"
 RAW_WEATHER_DIR = RAW_DIR / "openmeteo"
 RAW_CENSUS_DIR = RAW_DIR / "census"
@@ -30,11 +46,17 @@ RAW_EIA_DIR = RAW_DIR / "eia"  # only `uv run dfwload download --only eia` fills
 # Where `uv run dfwload compare --write` keeps the two reference files it replaced.
 REFERENCE_PREVIOUS_DIR = DATA_DIR / "reference_previous"
 
+# The four tables that `uv run dfwload build` writes (build.py). README.md, "What
+# is where", gives the columns of each, their units and what their times mean.
 LOAD_PARQUET = PROCESSED_DIR / "load_hourly.parquet"
 WEATHER_PARQUET = PROCESSED_DIR / "weather_hourly.parquet"
 POPULATION_PARQUET = PROCESSED_DIR / "population_annual.parquet"
 DATASET_PARQUET = PROCESSED_DIR / "dataset_hourly.parquet"
 
+# The three reference tables. The build reads the windows of the flags file and
+# sets the quality column from them; `uv run dfwload compare --write` replaces its
+# sources_disagree rows. No module of the package reads the event table: the
+# notebook does.
 QUALITY_FLAGS_CSV = REFERENCE_DIR / "load_quality_flags.csv"
 EVENTS_CSV = REFERENCE_DIR / "events.csv"
 # Every day of the comparison behind the code sources_disagree (see "data quality").
@@ -47,9 +69,16 @@ EVENTS_CSV = REFERENCE_DIR / "events.csv"
 # EIA930_SUBREGION_2026_Jul_Dec.csv, downloaded on 4 December 2026 between 05:08 and
 # 05:10 UTC. `uv run dfwload compare --write` works the table out again from data/raw,
 # and data/raw/manifest.json then records when the files behind it were fetched.
+# The build reads only the day on its last line, to count the hours after it, which
+# carry no sources_disagree code (build._after_the_comparison).
 ARCHIVE_VS_OPERATIONAL_CSV = REFERENCE_DIR / "archive_vs_operational_daily.csv"
 
 # --- study window ------------------------------------------------------------
+# US Central time, under its name in the IANA time-zone database: 6 hours behind
+# UTC in winter and 5 in summer (daylight saving). ERCOT labels its hours in it.
+# Here it gives ts_local, the local days of the comparison and of the backtest's
+# folds, and the clock that the windows of the reference files are written in.
+# Hours are stored, sorted and counted in UTC (ts_utc); see README.md, "Time".
 LOCAL_TZ = "America/Chicago"
 
 # ERCOT's files go back to 2002, but before 2012 the split of the system total
@@ -61,14 +90,22 @@ LOCAL_TZ = "America/Chicago"
 # in 2011 and 0 to 11 a year from 2012. Before 27 May 2019, where the comparison
 # under "data quality" starts, there is no second series to confirm or flag them;
 # the 29 from 2012 up to then all fall on days labelled ok.
+# The counts from 2012 on can be made again from load_hourly.parquet: the share
+# is north_central / ercot, in percent, and a change at an hour is its share
+# minus that of the hour before, with the hours read off ts_local. The counts for
+# 2002 to 2011 cannot be made from data/raw: the downloader fetches no year
+# before FIRST_YEAR, and the build ignores the folder of one (README.md, "Things
+# that bite", under "Why 2012").
 FIRST_YEAR = 2012
 
 
 # --- the four counties -------------------------------------------------------
 @dataclass(frozen=True)
 class County:
+    """One of the four counties: its names, its code and the point its weather is taken at."""
+
     key: str  # short name used in column names, e.g. "dallas"
-    name: str
+    name: str  # the full name, for messages
     fips: str  # 5-digit state + county code
     lat: float  # 2020 Census centre of population
     lon: float
@@ -77,6 +114,22 @@ class County:
     pop_2020: int
 
 
+# lat, lon and pop_2020 are the columns LATITUDE, LONGITUDE and POPULATION of the
+# Census Bureau's file of the 2020 centres of population of the Texas counties,
+# copied here by hand, because the downloader does not fetch that file:
+# https://www2.census.gov/geo/docs/reference/cenpop2020/county/CenPop2020_Mean_CO48.txt
+# The point is in decimal degrees, north and east positive (so every lon here is
+# negative), and the count is of 1 April 2020. fips is 48 for Texas, then the
+# three digits of the county, as the same file and the population files have it.
+#
+# The order is part of the data. It is the order of the points in the request to
+# Open-Meteo, so of the four locations in every weather file (weather.py), and of
+# the temp_c_<county> columns of the dataset. A point that is moved, or a changed
+# order, changes the address of the request, and the next download then fetches
+# every weather year again. Open-Meteo answers for the ERA5 grid cell around each
+# point, a quarter of a degree wide, and gives its position: in the files fetched
+# on 4 December 2026 that is 32.75, -96.75 for Dallas, 32.75, -97.25 for Tarrant,
+# 33.0, -96.75 for Collin and 33.0, -97.0 for Denton, in every year.
 COUNTIES: tuple[County, ...] = (
     County("dallas", "Dallas County", "48113", 32.809819, -96.787649, 2_613_539),
     County("tarrant", "Tarrant County", "48439", 32.764453, -97.247663, 2_110_640),
@@ -86,6 +139,9 @@ COUNTIES: tuple[County, ...] = (
 COUNTY_KEYS: tuple[str, ...] = tuple(c.key for c in COUNTIES)
 
 # --- ERCOT weather zones -----------------------------------------------------
+# ERCOT's eight weather zones under the names this project gives them, in the
+# order of the columns of the yearly archive files. With TOTAL, the whole ERCOT
+# system, after them they are the load columns of load_hourly.parquet, in MW.
 ZONES: tuple[str, ...] = (
     "coast",
     "east",
@@ -101,7 +157,10 @@ TARGET_ZONE = "north_central"  # the zone that contains all four counties
 
 # Zone headers in ERCOT's yearly archive files -> canonical names. Where a zone
 # has two spellings, the first of the pair is the one the 2002-2016 files use and
-# the second the one the 2017+ files use.
+# the second the one the 2017+ files use. Every load header in the files of 2012
+# to 2026 in data/raw is one of these. A file that lacks one of the nine columns,
+# or has values under a header that is neither listed here nor its time column, is
+# refused (ercot._named_columns), so a new spelling does not pass unseen.
 ERCOT_COLUMN_ALIASES: dict[str, str] = {
     "COAST": "coast",
     "EAST": "east",
@@ -118,11 +177,21 @@ ERCOT_COLUMN_ALIASES: dict[str, str] = {
     "ERCOT": "ercot",
 }
 # Spellings of the time column seen so far ("Hour_End" holds Excel datetimes,
-# the other two hold text such as "01/01/2026 01:00").
+# the other two hold text such as "01/01/2026 01:00"). In the files of 2012 to
+# 2026: Hour_End up to 2016, "Hour Ending" in 2017 and from 2021, HourEnding in
+# 2018 to 2020. Whatever the spelling, the label is the END of the hour in
+# Central time (ercot.py).
 ERCOT_TIME_HEADERS: tuple[str, ...] = ("Hour_End", "Hour Ending", "HourEnding")
 
 # --- weather -----------------------------------------------------------------
-# Open-Meteo variable name -> column name in the processed files.
+# Open-Meteo variable name -> column name in the processed files. The names on
+# the left are the `hourly` variables of Open-Meteo's historical weather API. The
+# order is that of the request, and of the columns of weather_hourly.parquet.
+# The units in the column names are the ones each answer states under
+# hourly_units: deg C, percent, mm, W/m2, m/s, degrees and hPa. The request asks
+# for Celsius, m/s and mm by name (download.weather_url), and weather.py checks
+# those three in every answer. Adding, removing or moving a variable changes the
+# address of the request, so the next download fetches every weather year again.
 WEATHER_VARIABLES: dict[str, str] = {
     "temperature_2m": "temp_c",
     "dew_point_2m": "dew_point_c",
@@ -137,22 +206,46 @@ WEATHER_VARIABLES: dict[str, str] = {
 }
 # Open-Meteo stamps these two at the END of the hour they describe (a sum or a
 # mean over the preceding hour). Every other variable is an instantaneous value.
+# weather.align_to_hour_start moves these two back by one hour for the dataset,
+# so that every column of a row describes the hour that starts at ts_utc.
 WEATHER_PRECEDING_HOUR: tuple[str, ...] = ("precip_mm", "shortwave_wm2")
 
 # Pin one reanalysis. The API default ("best_match") silently switches model on
 # 2017-01-01, which would put a break in the middle of the series.
+# This is the value of the request's `models` parameter: ERA5, on a grid of a
+# quarter of a degree.
 OPEN_METEO_MODEL = "era5"
 
 # --- sources -----------------------------------------------------------------
+# None of them needs an account or a key. For every file that a download stores,
+# data/raw/manifest.json records the address it came from, when it was fetched
+# (UTC), its size and its SHA-256 hash. README.md, "What a full download
+# fetches", lists what a full download asked for on 4 December 2026.
+#
+# The page that lists ERCOT's yearly "Native Load" files. The address of a file
+# cannot be built, so each is read from the links on this page
+# (download.find_archive_links).
 ERCOT_ARCHIVE_PAGE = "https://www.ercot.com/gridinfo/load/load_hist"
+# Open-Meteo's historical weather API. download.weather_url adds the parameters:
+# the four points, the days of one year (up to the last that ERA5 has), the
+# variables, the model, the units, the time format, and timezone=GMT, so that
+# every stamp is UTC.
 OPEN_METEO_ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
+# A small JSON file whose data_end_time, in seconds since 1970-01-01 00:00 UTC, is
+# the first hour that ERA5 does not have yet (download._era5_end reads it).
 OPEN_METEO_ERA5_META_URL = (
     "https://archive-api.open-meteo.com/data/copernicus_era5/static/meta.json"
 )
+# The Census Bureau's Vintage 2025 county estimates, with a row for every county
+# of the country: the population on 1 July of 2020 to 2025, one POPESTIMATE<year>
+# column for each year. Every vintage estimates all of its years again, so this
+# address pins one vintage; a newer one is taken by changing the address.
 CENSUS_COUNTY_2020S_URL = (
     "https://www2.census.gov/programs-surveys/popest/datasets/2020-2025/"
     "counties/totals/co-est2025-alldata.csv"
 )
+# The 2010-2020 intercensal estimates for the counties of Texas (state code 48),
+# by age and sex. Only the totals of 1 July 2010 to 2019 are used (population.py).
 CENSUS_COUNTY_2010S_URL = (
     "https://www2.census.gov/programs-surveys/popest/datasets/2010-2020/"
     "intercensal/county/asrh/cc-est2020int-agesex-48.csv"
@@ -172,27 +265,50 @@ EIA_FIRST_YEAR = 2019
 
 # Where the sources say on what terms their data may be used. The downloader names
 # these pages before its first request to each site (the Census Bureau has none).
+# It never fetches them. README.md, "Sources, licences and attribution", says
+# what each asks for.
 ERCOT_TERMS_URL = "https://www.ercot.com/help/terms"
 OPEN_METEO_LICENCE_URL = "https://open-meteo.com/en/licence"
 OPEN_METEO_TERMS_URL = "https://open-meteo.com/en/terms"
 EIA_TERMS_URL = "https://www.eia.gov/about/copyrights_reuse.php"
 
 # --- being a polite client ---------------------------------------------------
+# README.md, "When a site says no", says how the downloader behaves.
+#
+# The User-Agent header of every request, so that a site can see what is asking.
+# The 0.1 is written here by hand; it is not read from the package's version.
 USER_AGENT = "dfwload-practice/0.1"
+# In seconds. requests takes the one number as two limits: on the wait for a
+# connection, and on each wait for more of the answer. It is not a limit on a
+# whole download. A request that runs into it stops the run, and is not retried.
 REQUEST_TIMEOUT_SECONDS = 180
+# The four pauses are in seconds. A pause is the wait before a request to a site
+# that the same run has already called, so the first request to a site does not
+# wait (download.Client.get).
 ERCOT_PAUSE_SECONDS = 2.0
 # Open-Meteo's free tier allows 600 weighted calls a minute; one year of ten
 # variables at four points costs about 104, so a pause keeps well under it.
+# (15 seconds apart is at most four requests a minute, about 416.) The limit is on
+# Open-Meteo's terms page (OPEN_METEO_TERMS_URL). Its pricing page
+# (https://open-meteo.com/en/pricing) counts a request as one call per point for
+# every 14 days and every 10 variables, with fractions kept, though fewer than 14
+# days count as 14 and a point costs at least one call. So a year here costs
+# 4 x 365 / 14.
 OPEN_METEO_PAUSE_SECONDS = 15.0
 CENSUS_PAUSE_SECONDS = 2.0
 EIA_PAUSE_SECONDS = 5.0
 
-# The real files are 1 to 2.3 MB each, so anything far above that is not the
-# file we asked for. The second limit is for a workbook unpacked from a zip.
+# The real files were 0.9 to 2.3 MB each in the download of 4 December 2026, so
+# anything far above that is not the file we asked for. The second limit is for a
+# workbook unpacked from a zip (ercot.workbook_bytes); those were 0.9 to 1.1 MB.
+# Both are in bytes. The first holds for every answer but EIA's half-year files:
+# the pages and lists as well as the files. data/raw/manifest.json has the size
+# of each file as stored.
 MAX_DOWNLOAD_BYTES = 25_000_000
 MAX_WORKBOOK_BYTES = 50_000_000
 # EIA's half-year files are 24 to 27 MB of text, about 2.0 to 2.3 MB gzip-compressed
 # as sent. The first limit is on the wire, the second after gzip is undone.
+# Both are in bytes (download.download_eia and eia.py apply them).
 EIA_MAX_DOWNLOAD_BYTES = 64_000_000
 EIA_MAX_CSV_BYTES = 64_000_000
 
@@ -202,7 +318,11 @@ EIA_MAX_CSV_BYTES = 64_000_000
 # data/raw/eia/<year>_<Jan_Jun|Jul_Dec>/<file as served>.csv.gz (or .csv if EIA sent
 # it uncompressed); manifest.json lists them all.
 MANIFEST_JSON = RAW_DIR / "manifest.json"
+# An answer of Open-Meteo's API has no file name of its own, so every year's is
+# stored under this one. The name is fixed: it does not follow OPEN_METEO_MODEL.
 WEATHER_RAW_NAME = "era5.json"
+# The <short name> folders above: one for the file of CENSUS_COUNTY_2020S_URL,
+# one for that of CENSUS_COUNTY_2010S_URL (download.download_census).
 RAW_CENSUS_2020S_DIR = RAW_CENSUS_DIR / "county_2020s"
 RAW_CENSUS_2010S_DIR = RAW_CENSUS_DIR / "county_2010s"
 
@@ -316,22 +436,36 @@ RAW_CENSUS_2010S_DIR = RAW_CENSUS_DIR / "county_2010s"
 QUALITY_OK = "ok"
 QUALITY_MISSING = "missing"
 QUALITY_SUSPECT = "suspect"
+# The three codes that a row of the flags file may carry; the build refuses any
+# other. This is also what the examples in README.md give to score() and skill()
+# as exclude_quality.
 QUALITY_FLAGGED: tuple[str, ...] = ("load_shed", QUALITY_SUSPECT, "sources_disagree")
 
 # The rule for sources_disagree in numbers (src/dfwload/compare.py applies it;
 # tests/test_data_integrity.py keeps a copy of its own).
-DISAGREE_MIN_PAIRED_HOURS = 20
+# The steps are those of the rule above. The two percentages are Fractions
+# because compare.py applies the rule in exact arithmetic: a deviation is a
+# Fraction too, and is set against them without rounding.
+DISAGREE_MIN_PAIRED_HOURS = 20  # step 1: the paired hours a day needs for a daily ratio
 DISAGREE_HALF_SPAN_DAYS = 60  # 121 calendar days centred on the day
-DISAGREE_MIN_USABLE_DAYS = 61
-DISAGREE_EXTEND_AT = Fraction(2, 100)
-DISAGREE_START_AT = Fraction(3, 100)
+DISAGREE_MIN_USABLE_DAYS = 61  # step 3: the usable days a usual level needs
+DISAGREE_EXTEND_AT = Fraction(2, 100)  # step 5: 2 percent off the usual level, either way
+DISAGREE_START_AT = Fraction(3, 100)  # step 5: 3 percent, which a window needs on one day
+# The two sides of the step of December 2025 (above). Each date belongs to its
+# side; 3 and 4 December 2025, between them, are on neither and get no usual level.
 DISAGREE_LAST_DAY_BEFORE_STEP = date(2025, 12, 2)
 DISAGREE_FIRST_DAY_AFTER_STEP = date(2025, 12, 5)
+# The `source` column of every sources_disagree row that `uv run dfwload compare
+# --write` puts in the flags file; tests/test_data_integrity.py checks the rows
+# against a copy of this text.
 DISAGREE_SOURCE = (
     "Comparison of the archive with EIA-930 sub-region NCEN; "
     "see reference/archive_vs_operational_daily.csv"
 )
 
 # Rounding noise in the archive is about 0.000003 MW; the one real defect
-# (17 and 18 May 2021) is 682 MW or more.
+# (17 and 18 May 2021) is 681.8 MW or more.
+# In MW: how far the ERCOT column may lie from the sum of the eight zones in one
+# hour and still count as rounding. ercot.zone_sum_gaps applies it; on
+# load_hourly.parquet it gives the 48 hours of those two days and no other.
 ZONE_SUM_TOLERANCE_MW = 0.01

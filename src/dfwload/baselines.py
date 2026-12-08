@@ -5,6 +5,17 @@ next Tuesday like this Tuesday. A seasonal naive forecast uses that and nothing 
 parameters, no weather, no calendar. The error it leaves is the yardstick, and
 `metrics.skill` reports how much of it a model removes. A model that cannot beat "same
 hour yesterday" has not learned anything yet, however sophisticated it looks.
+
+This module reads and writes no file, and no command runs it. A SeasonalNaive is handed to
+`backtest.backtest`, which calls fit() and predict() with frames cut from the data it was
+given: for this project data/processed/dataset_hourly.parquet, whose ts_utc (the start of
+each hour, UTC) and load_mw (MW) are the defaults below. The model keeps nothing between
+calls, reads no clock and draws no random number, so the same two frames always give the
+same forecast.
+
+README.md, "The backtest harness", has the lines that score it on the dataset, and
+"Yardsticks" what the daily and the weekly season score there. tests/test_baselines.py
+pins its behaviour on made-up series.
 """
 
 from __future__ import annotations
@@ -40,11 +51,17 @@ class SeasonalNaive:
     days. Lining the seasons up on local time is a good exercise.
     """
 
+    # The season in elapsed hours: 24 is a day, 168 = 7 * 24 a week.
     season_hours: int = 24
+    # The column of `history` that is copied, and the column of both frames that holds the
+    # start of each hour. The defaults are those of backtest(); with other names, give the
+    # same ones to both.
     target: str = "load_mw"
     time_col: str = "ts_utc"
 
     def __post_init__(self) -> None:
+        # With a season of 0 or less the search in predict() would never step back into
+        # the history, and never end.
         if self.season_hours < 1:
             raise ValueError(f"season_hours must be 1 or more, got {self.season_hours}.")
 
@@ -53,8 +70,15 @@ class SeasonalNaive:
         return self
 
     def predict(self, history: pd.DataFrame, future: pd.DataFrame) -> np.ndarray:
-        """One forecast per row of `future`; NaN where the history has no value to offer."""
+        """One forecast per row of `future`; NaN where the history has no value to offer.
+
+        The forecasts are in the order of `future` and in the unit of the target column
+        (MW for load_mw).
+        """
         season = pd.Timedelta(hours=self.season_hours)
+        # The history as values by the instant at which their hour starts. Looking an
+        # instant up in it (reindex, below) gives NaN for an hour that the history does
+        # not hold as well as for one whose value is missing: the two count alike.
         known = history.set_index(self.time_col)[self.target]
         earliest = known.index.min()
         wanted = pd.DatetimeIndex(future[self.time_col]) - season
