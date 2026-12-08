@@ -14,6 +14,30 @@ build does not read them.
 again, from data/raw (or, with --from-table, from the daily table's own ratio
 column), and says how it differs from the two files in reference/. It contacts
 no site either, and changes nothing unless --write is given.
+
+How it is run: pyproject.toml names `main` below as the script `dfwload`
+([project.scripts]), so `uv run dfwload ...` calls it, and what it returns is
+the exit code of the command. This module reads and writes no file itself. It
+reads the command line, calls download.download_all, build.build_all or
+compare.compare, whose module docstrings say what each reads and writes, and
+turns the outcome into an exit code:
+
+    0    the command did its work
+    1    a problem that the command reported, in a message on stderr that
+         starts with `error:`
+    2    a command line that could not be read (argparse prints the usage and
+         ends the program itself)
+    130  interrupted with Ctrl+C
+
+The one thing it takes from outside the command line is the clock: the current
+year, in UTC, is the last year of a download without --years, and the latest
+that --years accepts.
+
+README.md describes the commands under "Getting and refreshing the data", the
+exit codes under "When a site says no", and what an interrupted command leaves
+behind under "Interrupting a command". The tests call `main` as a function:
+tests/test_build.py for download and build, tests/test_weather.py for download,
+tests/test_compare.py for compare.
 """
 
 from __future__ import annotations
@@ -39,6 +63,8 @@ _EXPECTED_ERRORS = (
     compare.CompareError,
 )
 # What Ctrl+C leaves behind, and so what to do next, depends on the command.
+# README.md, "Interrupting a command", quotes these lines word for word and says
+# what each command leaves on disk.
 _INTERRUPTED = {
     "download": "interrupted; every file saved so far is kept. Run the same command again "
     "to fetch the rest.",
@@ -53,11 +79,19 @@ _INTERRUPTED_WRITE = (
 # Control characters other than tab and newline. A message can quote what a server
 # sent, and printed raw such characters could act on the terminal (move the cursor,
 # clear the screen, retitle the window).
+# The ranges: U+0000 to U+001F without tab (09) and newline (0A), so carriage return
+# and escape go too, then delete (7F) and the second set of controls, up to U+009F.
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run one command and return the exit code: 0 done, 1 a reported problem, 130 Ctrl+C."""
+    """Run one command and return the exit code: 0 done, 1 a reported problem, 130 Ctrl+C.
+
+    `argv` is the command line without the name of the program. None, which is how the
+    `dfwload` script calls this function, means the words typed after `dfwload`
+    (sys.argv[1:]). A command line that cannot be read does not return: argparse prints
+    the usage line and the error to stderr and ends the program with exit code 2.
+    """
     # A redirected stdout on Windows uses the ANSI code page, which lacks many characters
     # (a folder name can hold any of them): show those escaped instead of crashing midway.
     for stream in (sys.stdout, sys.stderr):
@@ -73,6 +107,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     try:
         if args.command == "download":
+            # Without --years: every year from the first of the study window to the
+            # current one, both included.
             years = args.years or range(config.FIRST_YEAR, _current_year() + 1)
             download.download_all(years, only=args.only, force=args.force)
         elif args.command == "build":
@@ -80,14 +116,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "compare":
             compare.compare(from_table=args.from_table, write=args.write, force=args.force)
     except _EXPECTED_ERRORS as exc:
+        # Any other exception is not one of the pipeline's own reports, so it is not
+        # caught: it ends the command with a traceback, and Python itself gives exit code 1.
         print(_CONTROL_CHARACTERS.sub("", f"error: {exc}"), file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         if args.command == "compare" and args.write:
+            # The command it names is the interrupted one without --write and --force.
             message = _INTERRUPTED_WRITE.format(" --from-table" if args.from_table else "")
         else:
             message = _INTERRUPTED[args.command]
         print(message, file=sys.stderr)
+        # 128 + 2: what a Unix shell reports for a program that the interrupt signal,
+        # number 2, ended. This command returns it on Windows as well.
         return 130
     return 0
 
@@ -151,7 +192,12 @@ def _parser() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser]:
 
 
 def _years(text: str) -> range:
-    """Read '2015-2020' or '2026' as a range of years inside the study window."""
+    """Read '2015-2020' or '2026' as a range of years inside the study window.
+
+    Both years are included. The study window runs from config.FIRST_YEAR to the current
+    year (UTC). For anything else argparse prints the usage line and the message raised
+    here, and ends the program with exit code 2.
+    """
     match = re.fullmatch(r"(\d{4})(?:-(\d{4}))?", text)
     if not match:
         raise argparse.ArgumentTypeError(f"{text!r} is not a year such as 2020, or FIRST-LAST")
@@ -164,4 +210,9 @@ def _years(text: str) -> range:
 
 
 def _current_year() -> int:
+    """The calendar year it is now, in UTC: the newest year that a download may ask for.
+
+    A source that has nothing for the newest year yet is expected, in January for
+    example: each downloader that goes by years skips such a year and says so.
+    """
     return datetime.now(UTC).year

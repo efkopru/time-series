@@ -25,6 +25,57 @@ suspect or load_shed window needs, and reads nothing in data/raw.
 A write replaces both files or neither, and keeps the pair it replaced in
 data/reference_previous/. A write that is refused, fails or is interrupted before
 the new files are in leaves that folder as it was too.
+
+How it is run: `uv run dfwload compare [--from-table] [--write [--force]]`. The
+command line (cli.py) calls `compare` below, which prints the report. What it
+reads is fetched by `uv run dfwload download` (the archive) and `uv run dfwload
+download --only eia` (EIA's files); after a write, `uv run dfwload build` puts
+the new windows into the quality columns of the load and dataset files in
+data/processed.
+
+What is read, and what is written:
+
+    reference/load_quality_flags.csv            read: the hand-set suspect and load_shed
+                                                windows, and every row to keep as it is
+    reference/archive_vs_operational_daily.csv  read: the current table, to compare with
+    data/raw/ercot/<year>/                      read: the archive, from config.FIRST_YEAR
+    data/raw/eia/<year>_<Jan_Jun|Jul_Dec>/      read: EIA's half-year files, from
+                                                config.EIA_FIRST_YEAR
+    data/raw/manifest.json                      read: when each raw file was posted or
+                                                fetched, its size and its hash
+    the two reference files                     written, with `write` only: UTF-8, LF
+                                                line ends, no byte-order mark
+    data/reference_previous/                    written, with `write` only: the pair
+                                                that was replaced
+
+With `from_table` nothing under data/raw is read, the manifest included.
+
+The same inputs give the same two files, byte for byte. Nothing that goes into
+them reads the clock or draws a random number, and no float arithmetic does
+either: the two readers hand over each hour's MW as a float, and from there on
+every figure is an exact fraction until it is written. The table's rows are in
+day order and the new sources_disagree rows in date order. The manifest goes
+into the report only, never into the files.
+
+The 68 usual levels above can be counted again on the table as shipped (27 May
+2019 to 31 October 2026: 2,713 usual levels, 202 of them exactly on half a
+millionth). Take the usual level with a pandas rolling median, as apply_the_rule
+in tests/test_data_integrity.py does, write it with 6 decimals and set it against
+the table's usual column.
+
+Background: config.py has the rule itself and why its numbers are what they are
+(under "data quality"), and says at ARCHIVE_VS_OPERATIONAL_CSV which of EIA's
+files the table as shipped was made from. In README.md, "The rule behind
+`sources_disagree`" gives the rule and its limits, "Extending the comparison
+with EIA's data" this command and how to read its report,
+"reference/archive_vs_operational_daily.csv" the table and the tests that pin
+its figures, and "Interrupting a command" what a write that is stopped leaves
+behind. tests/test_compare.py tests this module on made-up series, and its last
+tests remake the two files in reference/ from the table's own columns.
+tests/test_data_integrity.py applies the rule to the table again, in pandas,
+without this module (apply_the_rule), and holds the table's paired_hours and
+ratio columns against EIA's files in data/raw and the load file that the build
+made.
 """
 
 from __future__ import annotations
@@ -54,16 +105,30 @@ import pandas as pd
 
 from dfwload import build, config, download, eia
 
+# Line 1 of the daily table. README.md describes the seven columns under
+# "reference/archive_vs_operational_daily.csv". Day.line and Written.line write the fields of
+# a row in this order, and read_table refuses a file whose first line is anything else.
 TABLE_HEADER = "day,paired_hours,ratio,eligible,usual,deviation,flagged"
+# The one quality code whose rows this module makes. config.QUALITY_FLAGGED lists it beside
+# the two that are set by hand (load_shed and suspect), whose rows are read here and kept.
 DISAGREE = "sources_disagree"
 # The flags file must name these columns: the sources_disagree rows fill all five.
+# The build asks for the first four only (build._FLAG_COLUMNS); the fifth takes
+# config.DISAGREE_SOURCE.
 FLAG_COLUMNS = ("start_local", "end_local", "quality", "note", "source")
 
+# The table writes its figures in millionths, which is 6 decimals, and a value exactly
+# halfway between two millionths is a tie (see round6).
 _MILLION = 1_000_000
 _HALF = Fraction(1, 2)
+# Steps of the calendar (a `date`, always a local day) and of a clock: the naive wall clock
+# in blocked_days, UTC in _end.
 _ONE_DAY = timedelta(days=1)
 _ONE_HOUR = timedelta(hours=1)
 _TIME_FORMAT = "%Y-%m-%d %H:%M"  # the flags file's times, read as build.read_quality_flags does
+# A day as the table writes it, such as 2019-05-27. _written holds a text against this before
+# it gives it to date.fromisoformat, which also reads other spellings of a date (20190527,
+# 2019-W22-1).
 _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", re.ASCII)
 # The figures of the table as it writes them: no sign on a count or a ratio, no leading
 # zeros, 6 decimals.
@@ -72,10 +137,16 @@ _RATIO = re.compile(r"(0|[1-9][0-9]*)[.][0-9]{6}", re.ASCII)
 _SIGNED = re.compile(r"-?(0|[1-9][0-9]*)[.][0-9]{6}", re.ASCII)
 _MOST_HOURS = 25  # of a local day: the one on which the clocks go back
 _QUOTED = 80  # how many characters of a line that is not the header an error message quotes
+# The folders of the raw files, as config lays them out under "raw file layout":
+# data/raw/ercot/<year> and data/raw/eia/<year>_<Jan_Jun|Jul_Dec>. Group 1 is the year. Only
+# _raw_files uses them, to find the files whose dates the report gives; the two readers
+# (build.build_load and eia.read_operational) find their files on their own.
 _YEAR_FOLDER = re.compile(r"([0-9]{4})", re.ASCII)
 _HALF_YEAR_FOLDER = re.compile(r"([0-9]{4})_(Jan_Jun|Jul_Dec)", re.ASCII)
+# The manifest's fetched_at_utc as download._store writes it, such as 2026-12-04T05:08:51Z.
+# Group 1 is the day and group 2 the time to the minute, both UTC (see _stamp).
 _FETCHED_AT = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2})T([0-9]{2}:[0-9]{2}):[0-9]{2}Z", re.ASCII)
-_SHOWN = 5  # how many days, hours, months or files one line of the report names
+_SHOWN = 5  # how many hours, runs of days, months, files or revised days the report lists at most
 # tests/test_data_integrity.py pins figures of the table as shipped, and the report says
 # when a write would move them. The pinned figures all follow from which days up to
 # _PINNED_UNTIL are flagged: the count of those days and of their windows, the hour 2023-02-06
@@ -83,8 +154,11 @@ _SHOWN = 5  # how many days, hours, months or files one line of the report names
 # each flagged day, but for the days of 23 and 25). The first test counts up to
 # _PINNED_UNTIL because that day is not far from its usual level, so no window runs across
 # it: that is pinned too. Days after it are within 60 days of the end of the table as
-# shipped, and so can still change when the comparison is taken further.
+# shipped, and so can still change when the comparison is taken further. (The day itself is
+# 60 days, config.DISAGREE_HALF_SPAN_DAYS, before 31 October 2026, the last day of _SHIPPED.)
 _PINNED_UNTIL = date(2026, 9, 1)
+# The report quotes these names. tests/test_compare.py checks that each of them, and of those
+# in _WHOLE_TABLE_TESTS, is the name of a test in tests/test_data_integrity.py.
 _PINNED_TESTS = (
     "test_the_flagged_days_and_windows_up_to_1_september_2026 (the flagged days and windows "
     "up to 2026-09-01), test_flagged_periods_carry_their_quality_code (the hour 2023-02-06 "
@@ -94,6 +168,10 @@ _PINNED_TESTS = (
 # The first and the last day of the table as shipped. Three tests read days of that span, so
 # a table that does not cover it (only --write --force writes one) fails them until it is
 # whole again: the first of the three whatever is missing, the others when a day they read is.
+# The two days are EIA's first North Central value and the end of the archive file that
+# ERCOT posted on 6 November 2026 (config, under "data quality"; README.md, "The archive
+# arrives late" under "Things that bite"). tests/test_data_integrity.py holds the same two
+# days as SHIPPED.
 _SHIPPED = (date(2019, 5, 27), date(2026, 10, 31))
 _WHOLE_TABLE_TESTS = (
     "test_the_daily_table_has_one_row_for_every_day_of_the_comparison, "
@@ -106,26 +184,31 @@ _FETCH = {
     "archive": "every year with `uv run dfwload download` (without --years)",
     "EIA": "EIA's files with `uv run dfwload download --only eia`",
 }
+# Both keys of _FETCH: for an end at which both inputs stop, or which is a gap (see _end).
 _BOTH_INPUTS = tuple(_FETCH)
 
 
 class CompareError(ValueError):
-    """The comparison cannot be worked out or written as things stand."""
+    """The comparison cannot be worked out or written as things stand.
+
+    The command line prints its message after "error: " and ends with exit code 1
+    (cli.main), as it does for the errors of the readers that this module calls.
+    """
 
 
 @dataclass(frozen=True)
 class Day:
     """One row of the daily table: its texts as written, and the exact values behind them."""
 
-    day: date
-    paired_hours: int
+    day: date  # a local (Central time) calendar day
+    paired_hours: int  # step 1: the hours of the day in which both series give a value above 0
     ratio_text: str  # "" for a day with too few paired hours
-    eligible: bool
-    usual: Fraction | None
-    usual_text: str
-    deviation: Fraction | None
-    deviation_text: str
-    flagged: bool
+    eligible: bool  # step 2: the day has a ratio and no hour in a suspect or load_shed window
+    usual: Fraction | None  # step 3, not rounded; None for a day without a usual level
+    usual_text: str  # `usual` with 6 decimals, "" for None
+    deviation: Fraction | None  # step 4: the written ratio over the unrounded `usual`, minus 1
+    deviation_text: str  # `deviation` with 6 decimals, "" for None
+    flagged: bool  # step 5: the day is in a sources_disagree window
 
     def line(self) -> str:
         """The row as the table writes it, without its line end."""
@@ -152,6 +235,8 @@ class Written:
 
     day: date
     paired_hours: int
+    # The other five stay the text of the file, so that a row can be held against what the
+    # rule writes character for character.
     ratio: str
     eligible: str
     usual: str
@@ -170,8 +255,12 @@ class Written:
 class Outcome:
     """What `compare` found, and whether it wrote: for the command line and for tests."""
 
+    # Whether the new files hold what the current ones hold. Line ends, a byte-order mark,
+    # quoting and blank lines do not count (see compare).
     up_to_date: bool
     written: bool = False
+    # What differs, sorted by cause (see _differences). Days are local calendar days in date
+    # order; a window is (its first day, its last day), both of them inside it.
     new_days: tuple[date, ...] = ()
     removed_days: tuple[date, ...] = ()
     revised_days: tuple[date, ...] = ()
@@ -231,6 +320,8 @@ def pair_hours(archive: pd.Series, operational: pd.Series) -> Pairing:
     paired_hour = both & (arch > 0) & (oper > 0)
     set_aside_hour = both & ~paired_hour
     local_days = hours.tz_convert(config.LOCAL_TZ).date
+    # The sums are exact fractions, so the order in which the hours are added cannot change
+    # a daily ratio.
     sums: dict[date, Fraction] = {}
     counts: Counter[date] = Counter()
     for day, archive_mw, operational_mw in zip(
@@ -328,6 +419,8 @@ def rule_rows(
         if side is None:
             continue
         members, scaled = pools[side]
+        # Both ends are in the span: the day DISAGREE_HALF_SPAN_DAYS before this one and
+        # the day as many after it. With 60 that makes the 121 calendar days of step 3.
         low = bisect.bisect_left(members, day - half_span)
         high = bisect.bisect_right(members, day + half_span)
         if high - low >= least:
@@ -340,6 +433,7 @@ def rule_rows(
     }
     flagged: set[date] = set()
     run: list[date] = []
+    # None stands for the day after the last one: it ends a run that reaches the last day.
     for day in [*days, None]:
         if day is not None and day in far:
             run.append(day)
@@ -416,7 +510,12 @@ def note(run: Sequence[Day]) -> str:
 
 
 def disagree_rows(rows: Sequence[Day]) -> list[dict[str, str]]:
-    """One sources_disagree row per run of flagged days, by column name, in date order."""
+    """One sources_disagree row per run of flagged days, by column name, in date order.
+
+    A window covers whole days (step 5 of the rule). Its start_local is 00:00 on its first
+    day, and its end_local, the first hour after the window, is 00:00 on the day after its
+    last. Both are local wall-clock times, written as the flags file writes its times.
+    """
     return [
         {
             "start_local": f"{run[0].day.isoformat()} 00:00",
@@ -473,11 +572,13 @@ def merge_flags(records: list[list[str]], disagree: list[dict[str, str]]) -> lis
     column that the new rows do not fill is left empty in them.
     """
     header, rows = records[0], records[1:]
+    # A name that the header holds twice stands for the first column of that name.
     position: dict[str, int] = {}
     for index, name in enumerate(header):
         position.setdefault(name, index)
 
     def field(row: list[str], name: str) -> str:
+        """The field of `row` in the column `name`; "" for a row that stops short of it."""
         index = position[name]
         return row[index] if index < len(row) else ""
 
@@ -566,6 +667,9 @@ def _not_the_header(found: str) -> str:
 
 def _written(fields: list[str], where: str) -> Written:
     """One line of the table, each of its 7 fields checked against how the table writes it."""
+    # The examples in the messages are figures of the table as shipped: 2019-05-27 is its
+    # first day and 0.995285 the ratio of that day, and 0.997256 is one of its usual levels
+    # (that of 4 July 2026, for one). The deviation -0.012345 is made up.
     day_text, paired_text, ratio, eligible, usual, deviation, flagged = fields
     if not _DAY.fullmatch(day_text):
         raise CompareError(f"{where}: {day_text!r} is not a day such as 2019-05-27")
@@ -647,6 +751,12 @@ def compare(
     files in but leaves something to put right by hand (a kept file that could not be
     replaced, a .old file that could not be deleted) is reported like any other, and
     then ends with a CompareError that says what to do.
+
+    `log` is given the report one line at a time (print by default; the tests collect
+    the lines), and the Outcome that comes back says the same in fields. The readers
+    raise errors of their own for an input they cannot use (build.BuildError,
+    ercot.ArchiveError, eia.EIAError); the command line prints those as it prints a
+    CompareError (cli._EXPECTED_ERRORS).
     """
     table_path, flags_path = config.ARCHIVE_VS_OPERATIONAL_CSV, config.QUALITY_FLAGS_CSV
     command = "uv run dfwload compare" + (" --from-table" if from_table else "")
@@ -659,6 +769,9 @@ def compare(
         )
     else:
         current_text, current = None, []
+    # The flags file is read twice: by the build's reader, which checks the windows and gives
+    # their times (step 2 needs them), and record by record, so that every row that is kept
+    # can be written back field for field.
     windows = build.read_quality_flags(flags_path)
     records = read_flags(flags_path)
 
@@ -680,6 +793,10 @@ def compare(
             "as in the current table"
         )
     else:
+        # Both series are MW by the UTC start of the hour, though ERCOT and EIA both label
+        # an hour by its end (see ercot.py and eia.py). The archive is read exactly as the
+        # build reads it, with the same checks; the build's own lines about it are left out
+        # of this report.
         operational = eia.read_operational()
         load = build.build_load(log=lambda line: None)
         archive = pd.Series(
@@ -697,8 +814,8 @@ def compare(
             f"it ends where {ends[0].reason}"
         )
         if pairing.set_aside:
-            # The archive gives up to 12 decimals, of which one is enough to know the hour
-            # by; EIA gives whole MW.
+            # The archive's values for the zone, read as floats, have up to 13 decimals, of
+            # which one is enough to know the hour by; EIA gives whole MW.
             listed = "; ".join(
                 f"{_local(start)} (archive {archive_mw:,.1f} MW, "
                 f"operational {operational_mw:,.0f} MW)"
@@ -717,6 +834,9 @@ def compare(
     new_texts = {table_path: new_text, flags_path: flags_text(new_records)}
     _warn_of_a_partial_last_day(rows[-1], current, log)
 
+    # The table is compared as text, which read_table has put into the style of table_text,
+    # and the flags file record by record. So line ends, a byte-order mark, quoting and
+    # blank lines are no change; the lines further down say when a file differs only in those.
     outcome = dataclasses.replace(
         _differences(current, rows, records, new_records),
         up_to_date=new_text == current_text and new_records == records,
@@ -787,6 +907,9 @@ def compare(
         if moves:
             log(_pinned_paragraph(moves, after="`uv run dfwload build`"))
     log("next: `uv run dfwload build`")
+    # Where the inputs come from, a second time, now below the write that they went into.
+    # The two files do not say which raw files they were made from, and the manifest says it
+    # only until a later download fetches a file again and rewrites its entry.
     for line in vintage:
         log(line)
     if by_hand:
@@ -833,10 +956,12 @@ def _wall_time(text: str) -> pd.Timestamp | None:
 
 
 def _count(number: int, noun: str) -> str:
+    """A count with its noun, such as "1 day" or "2,715 days"."""
     return f"{number:,} {noun}{'' if number == 1 else 's'}"
 
 
 def _span(first: date, last: date) -> str:
+    """One day, or "<first> to <last>", each as YYYY-MM-DD; both days are inside the span."""
     return f"{first}" if first == last else f"{first} to {last}"
 
 
@@ -868,6 +993,11 @@ def _values(series: pd.Series) -> pd.DatetimeIndex:
 
 
 def _local(moment: pd.Timestamp) -> str:
+    """An instant on the Central wall clock, such as 2026-10-31 23:00; the zone is not written.
+
+    The lines of the report that use it say "Central" themselves. On the day the clocks
+    go back, the two hours that start at 01:00 read alike.
+    """
     return f"{moment.tz_convert(config.LOCAL_TZ):%Y-%m-%d %H:%M}"
 
 
@@ -985,6 +1115,12 @@ def _vintage(archive: pd.Series, operational: pd.Series) -> tuple[list[str], boo
 
 
 def _vintage_line(label: str, values: pd.DatetimeIndex, dates: str) -> str:
+    """One line on an input: its label, its first and last hour with a value, and `dates`.
+
+    `values` are the hours in which the input gives a value (see _values), in time order.
+    Each is given by its start on the Central wall clock. `dates` is what _dates says of
+    the input's files, "" for nothing.
+    """
     span = f"{_local(values[0])} to {_local(values[-1])} Central" if len(values) else "no values"
     return "; ".join(part for part in (f"{label}, {span}", dates) if part)
 
@@ -1020,6 +1156,8 @@ def _dates(
         low, high = min(stamps), max(stamps)
         parts.append(f"{what} {low}{zone}" if low == high else f"{what} {low} to {high}{zone}")
     for keys, problem in ((unrecorded, "no manifest entry"), (undated, f"no {field} recorded")):
+        # One or two files are named; of more, the first and the last (the files come in the
+        # order of _raw_files).
         if len(keys) > 2:
             parts.append(f"{problem} for {len(keys)} files, {keys[0]} to {keys[-1]}")
         elif keys:
@@ -1059,6 +1197,8 @@ def _raw_files(folder: Path, name: re.Pattern[str], first_year: int) -> list[Pat
     if not folder.is_dir():
         return []
     files: list[Path] = []
+    # Sorted both times, as iterdir promises no order: the report then names the same files
+    # in the same order on every run, oldest year or half-year first.
     for inside in sorted(folder.iterdir()):
         match = name.fullmatch(inside.name)
         if inside.is_dir() and match and int(match[1]) >= first_year:
@@ -1125,6 +1265,9 @@ def _differences(
     old = {row.day: row for row in current}
     new = {row.day: row for row in rows}
     both = sorted(old.keys() & new.keys())
+    # A day of both tables goes under the first cause that fits it: other inputs (revised),
+    # then another eligibility, then another usual level or deviation (knock-on). So no day
+    # is counted under two causes.
     revised = [
         day
         for day in both
@@ -1203,7 +1346,10 @@ def _pinned_moves(current: list[Written], rows: list[Day]) -> list[str]:
 
 
 def _far(eligible: bool, deviation_text: str) -> bool:
-    """Step 4 of the rule on one row as written: usable, and far enough to be in a window."""
+    """One row as written held against step 5 of the rule: usable, and far enough for a window.
+
+    Far enough is a deviation (step 4) of DISAGREE_EXTEND_AT or more, either way.
+    """
     return (
         eligible
         and deviation_text != ""
@@ -1258,6 +1404,8 @@ def _windows(records: list[list[str]]) -> dict[tuple[date, date], list[str]]:
         start = _wall_time(values.get("start_local", ""))
         end = _wall_time(values.get("end_local", ""))
         if values.get("quality") == DISAGREE and start is not None and end is not None:
+            # end_local is the first hour after the window, so the hour before it is in the
+            # window's last day.
             windows[start.date(), (end - pd.Timedelta(hours=1)).date()] = record
     return windows
 
@@ -1406,7 +1554,7 @@ def _new_days_line(days: Sequence[date], current: list[Written], new: Mapping[da
     if not ratios:
         return line
     line += f"; their median ratio is {round6(_median_of(list(ratios.values())))}"
-    by_month: dict[str, list[Fraction]] = {}
+    by_month: dict[str, list[Fraction]] = {}  # keyed by the month as YYYY-MM
     for day, ratio in ratios.items():
         by_month.setdefault(day.isoformat()[:7], []).append(ratio)
     if len(by_month) > 1:
@@ -1457,7 +1605,7 @@ def _revised_lines(
     changed_on_disk: bool | None,
 ) -> list[str]:
     """The lines on the days whose paired hours or ratio differ: how many, examples, how far."""
-    months = Counter(day.isoformat()[:7] for day in days)
+    months = Counter(day.isoformat()[:7] for day in days)  # by the month as YYYY-MM
     by_month = ", ".join(f"{month} {count}" for month, count in sorted(months.items()))
     cause = "EIA or ERCOT revised their data"
     if changed_on_disk:
@@ -1511,6 +1659,7 @@ def _signed(change: Fraction) -> str:
 
 
 def _median_of(values: list[Fraction]) -> Fraction:
+    """The exact median of fractions; of an even number of them, the mean of the middle two."""
     ordered = sorted(values)
     middle = len(ordered) // 2
     return ordered[middle] if len(ordered) % 2 else (ordered[middle - 1] + ordered[middle]) / 2

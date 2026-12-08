@@ -10,11 +10,30 @@ the whole answer and ignore daylight saving.
 Two things about the values matter later:
 
 * ERA5 runs five to six days behind the calendar. Hours it has not published
-  yet come back as nulls, not as an error, so the end of the newest file is an
-  all-null tail that has to be cut off.
+  yet come back as nulls, not as an error, so the newest file can end in an
+  all-null tail that has to be cut off. (The request already stops on the
+  last day ERA5 has anything for: the 2026 file fetched on 4 December 2026
+  ends there, at 23:00 UTC on 28 November, with no such tail.)
 * Most variables are instantaneous: the value stamped 14:00 is the state AT
   14:00. Precipitation and solar radiation are a sum and a mean over the hour
   that ENDS at the stamp. align_to_hour_start() deals with that difference.
+
+What is read and what is made. `uv run dfwload download` asks for one file per
+UTC calendar year (download.weather_url builds the request) and keeps each as
+data/raw/openmeteo/<year>/era5.json. A file starts at 00:00 UTC on 1 January,
+which is 18:00 Central time on 31 December: a year here is not the local year of
+ERCOT's files. `uv run dfwload build` reads every year on disk with parse_year,
+cuts the unpublished tail, checks that nothing is missing (build.build_weather)
+and writes data/processed/weather_hourly.parquet with the stamps as Open-Meteo
+gives them. Precipitation and radiation are moved to the start of their hour
+only on the way into dataset_hourly.parquet (align_to_hour_start, called by
+build.build_dataset). The downloader uses parse_year to check an answer before
+it stores it, and covers_whole_year to see whether a year on disk has to be
+fetched again. Nothing here writes a file or contacts a site.
+
+In README.md: "data/processed/weather_hourly.parquet", "Things that bite" (the
+weather is reanalysis) and "Sources, licences and attribution" (how to credit
+Open-Meteo, and what was changed).
 """
 
 from __future__ import annotations
@@ -25,20 +44,37 @@ import pandas as pd
 
 from dfwload import config
 
+# The ten value columns, in the order of config.WEATHER_VARIABLES. Every table
+# made here has them in this order after its keys, and so does
+# weather_hourly.parquet.
 VALUE_COLUMNS: tuple[str, ...] = tuple(config.WEATHER_VARIABLES.values())
 
 _ONE_HOUR = pd.Timedelta(hours=1)
+# One row per hour and county: these two columns together identify a row.
 _KEYS = ["ts_utc", "county"]
+# How the answers write a time when the request says timeformat=iso8601: to the
+# minute, with no seconds and no time zone, such as 2026-01-01T00:00. That it is
+# UTC is not in the text; it follows from timezone=GMT in the request, and
+# _location_problem checks that the answer says an offset of 0 seconds.
 _TIME_FORMAT = "%Y-%m-%dT%H:%M"
 # The column names promise these units, and the API would quietly use km/h for
 # wind if the request ever lost its unit parameter. So the answer is checked.
+# These three are the units that the request sets by a parameter
+# (download.weather_url). In the files fetched on 4 December 2026 the dew
+# point and the apparent temperature come in degrees Celsius like the
+# temperature, and the rest in percent, W/m2, degrees of the compass and hPa,
+# as the column names say.
 _EXPECTED_UNITS = {
     "temperature_2m": "\N{DEGREE SIGN}C",
     "wind_speed_10m": "m/s",
     "precipitation": "mm",
 }
 # ERA5 cells are a quarter of a degree wide. The answer names the cell it used,
-# which must be the one around the point that was asked for.
+# which must be the one around the point that was asked for. In the files
+# fetched on 4 December 2026 the cells are 32.75, -96.75 (Dallas), 32.75, -97.25
+# (Tarrant), 33.0, -96.75 (Collin) and 33.0, -97.0 (Denton), each less than 0.12
+# degrees from its point in latitude and in longitude. The check allows a whole
+# cell width.
 _ERA5_GRID_DEGREES = 0.25
 
 
@@ -51,6 +87,12 @@ def parse_year(raw: bytes, year: int, name: str) -> pd.DataFrame:
 
     ts_utc is the instant exactly as Open-Meteo stamps it. Nothing is shifted
     or trimmed here, so the table can always be compared with the raw file.
+
+    `raw` is the file as stored, and `year` the UTC calendar year in which
+    every stamp must lie. `name` only names the file in an error message. The
+    county of a location is the one at the same position in config.COUNTIES
+    (_locations checks the order). An hour that ERA5 has not published yet is
+    a row of NaN.
     """
     frames = []
     for county, location in zip(config.COUNTIES, _locations(raw, name), strict=True):
@@ -73,7 +115,13 @@ def covers_whole_year(raw: bytes, year: int) -> bool:
     """True if a cached file has every hour of `year` (UTC) with values to the very end.
 
     Such a file never needs fetching again. A file for a year that ERA5 had not
-    finished when it was fetched ends in nulls and does.
+    finished when it was fetched stops short of 31 December, or ends in nulls,
+    and does.
+
+    Three things are looked at: the first stamp (00:00 UTC on 1 January), the
+    last stamp (23:00 UTC on 31 December) and the rows of that last hour, in
+    which no value may be empty. A hole between the two ends is not looked for
+    here: the build finds it (check_complete).
     """
     try:
         weather = parse_year(raw, year, "cached file")
@@ -89,7 +137,12 @@ def covers_whole_year(raw: bytes, year: int) -> bool:
 
 
 def drop_unpublished_tail(weather: pd.DataFrame) -> pd.DataFrame:
-    """Cut the hours at the end for which ERA5 has published nothing yet."""
+    """Cut the hours at the end for which ERA5 has published nothing yet.
+
+    The end is the last hour at which any county has any value, and it is the
+    same for all four counties. An empty row before it is kept: that is a hole,
+    and check_complete() reports it.
+    """
     has_values = weather[list(VALUE_COLUMNS)].notna().any(axis=1)
     if not has_values.any():
         raise WeatherError("the weather files hold no values at all")
@@ -130,6 +183,9 @@ def align_to_hour_start(weather: pd.DataFrame) -> pd.DataFrame:
     hour, so they move back by one step. Leaving them where Open-Meteo puts
     them would pair each load hour with the sunshine of the hour before.
     The last hour gets NaN for those two: its sum is not published yet.
+    The two values stamped at the very first hour describe the hour before the
+    table starts, which has no row, so they are dropped. Each county is moved
+    on its own: the rows are matched on ts_utc and county.
     """
     preceding = list(config.WEATHER_PRECEDING_HOUR)
     over_the_hour = weather[[*_KEYS, *preceding]].copy()

@@ -6,6 +6,27 @@ code under test. Every load cell holds its own row number, so a value says
 which row it came from and a shifted row cannot hide. The download tests at
 the end serve the same sheets as real .xlsx workbooks, because the downloader
 reads a new file in full before it stores it.
+
+These are the tests of dfwload.ercot, the reader of the yearly files, and of
+download.find_archive_links, download.download_ercot and download.read_manifest,
+which fetch them and keep track of them (README, "Time" and "Getting and
+refreshing the data"). They need nothing in data/ and reach no site: the sheets
+are made in memory, the downloads are answered by FakeClient and written under
+pytest's tmp_path, and no test is skipped. To run them alone:
+`uv run pytest tests/test_ercot.py`.
+
+Taken from ERCOT's own files, the copies in data/raw/ercot (fetched on 4
+December 2026, as data/raw/manifest.json records): the two header rows, the way
+each of the two eras labels its hours (the labels of six days of 2016 and 2021
+are pinned below as those files have them), and the oddities named in the
+comments (date cells a few milliseconds off the hour in 2012 to 2016, a date
+cell in 2022, an hour without values in 2016, zones that do not add up in 2021,
+empty rows at the end of 2025). Taken from data/raw/manifest.json: the
+addresses of the yearly files from 2012 on, and the Last-Modified date of the
+2026 file. The load values, the ETags and the address a file moves to are made
+up. The figures that the tests expect (hours, sheet rows, counts) follow from
+the calendar and from how the sheets are built here, and the comments beside
+them say how.
 """
 
 from __future__ import annotations
@@ -29,8 +50,13 @@ import pytest
 
 from dfwload import build, config, download, ercot
 
+# Any warning fails the test that triggers it.
 pytestmark = pytest.mark.filterwarnings("error")
 
+# The header rows of the two eras, without the last column, ERCOT (the total), which sheet()
+# and workbook_zip() add. The first is that of the 2017 and 2021 to 2026 files (those of
+# 2018 to 2020 spell the time column HourEnding), the second that of the 2012 to 2016 files.
+# config.ERCOT_COLUMN_ALIASES and config.ERCOT_TIME_HEADERS list every spelling.
 TEXT_HEADERS = ["Hour Ending", "COAST", "EAST", "FWEST", "NORTH", "NCENT", "SOUTH", "SCENT", "WEST"]
 EXCEL_HEADERS = [
     "Hour_End",
@@ -43,7 +69,10 @@ EXCEL_HEADERS = [
     "SOUTH_C",
     "WEST",
 ]
-# The days on which US clocks changed in the years used below.
+# The days on which US clocks changed in the years used below: the second Sunday of March
+# and the first Sunday of November. They are written out, not asked of a time-zone library,
+# so that the labels made here do not rest on the conversion they are there to check. (The
+# zone America/Chicago of Python's zoneinfo changes on the same days.)
 SPRING = {
     2016: date(2016, 3, 13),
     2021: date(2021, 3, 14),
@@ -61,17 +90,24 @@ AUTUMN = {
 
 
 def utc(text: str) -> pd.Timestamp:
+    """The UTC instant that `text` names, such as 2021-01-01 06:00."""
     return pd.Timestamp(text, tz="UTC")
 
 
 def text_labels(year: int) -> list[str]:
-    """Hour labels of a whole year as the 2017+ files write them."""
+    """Hour labels of a whole year as the 2017+ files write them.
+
+    A label is the hour on the Central clock at which its hour starts, plus one, written
+    MM/DD/YYYY HH:00 with the date of that start, so the hours of a day run from 01:00 to
+    24:00. That is the END of the hour on the clock, except for the hour that starts at
+    01:00 on the spring day: it ends at 03:00 and is labelled 02:00.
+    """
     labels = []
     day = date(year, 1, 1)
     while day.year == year:
         for hour in range(1, 25):
             if day == SPRING[year] and hour == 3:
-                continue  # clocks jump from 02:00 to 03:00, so no hour ends at 03:00
+                continue  # no hour starts at 02:00, which the clock skips: no label 03:00
             labels.append(f"{day:%m/%d/%Y} {hour:02d}:00")
             if day == AUTUMN[year] and hour == 2:
                 labels.append(f"{day:%m/%d/%Y} 02:00 DST")  # 01:00 to 02:00 happens twice
@@ -92,7 +128,9 @@ def excel_cells(year: int) -> list[datetime]:
             if day == AUTUMN[year] and hour == 2:
                 cells.append(cell)  # the repeated hour gets the very same label
         day += timedelta(days=1)
-    # Excel stores times as fractions of a day; the real cells sit up to 3 ms off the hour.
+    # Excel stores times as fractions of a day; the real cells sit up to 3 ms off the hour:
+    # in the files of 2012 to 2016 a third of them 3 ms after it, a third 3 ms before it and
+    # a third on it.
     return [cell + timedelta(milliseconds=(3, -3, 0)[i % 3]) for i, cell in enumerate(cells)]
 
 
@@ -102,7 +140,7 @@ def sheet(headers: list[str], labels: list) -> pd.DataFrame:
     table = pd.DataFrame({headers[0]: pd.Series(labels)})
     for header in headers[1:]:
         table[header] = rows
-    table["ERCOT"] = rows * 8
+    table["ERCOT"] = rows * 8  # the total: what the eight zones add up to
     return table
 
 
@@ -117,7 +155,8 @@ def labels_on(expected_labels, year: int, day: str) -> list:
 
 
 def test_a_local_year_has_8760_or_8784_hours():
-    # The hour lost in spring and the hour gained in autumn cancel out.
+    # The hour lost in spring and the hour gained in autumn cancel out. 365 days of 24 hours
+    # are 8,760; 2016 and 2024 are leap years, with 24 hours more.
     assert ercot.hours_in_local_year(2021) == 8760
     assert ercot.hours_in_local_year(2016) == 8784
     assert ercot.hours_in_local_year(2024) == 8784
@@ -135,6 +174,12 @@ def test_hours_are_counted_from_local_midnight_on_1_january():
 
 
 # --- label rules, against labels copied from real files -----------------------------------
+
+# The labels expected below are those that ERCOT's own 2021 file (text labels) and 2016 file
+# (date cells, rounded to the minute) have on these days: an ordinary day, the day the clock
+# goes forward and the day it goes back. To see them again, read the file in
+# data/raw/ercot/2021 or data/raw/ercot/2016 (a zip that holds one workbook) with
+# ercot.workbook_bytes and ercot.read_first_sheet.
 
 
 def test_text_era_normal_day_runs_from_0100_to_2400():
@@ -238,7 +283,8 @@ def test_excel_era_year_parses_despite_millisecond_noise():
 
 
 def test_a_date_cell_inside_a_text_column_is_checked_like_any_label():
-    # The real 2022 file has one such cell. Here: an ordinary hour and an hour 24.
+    # The real 2022 file has one such cell, 2022-12-01 01:00 on sheet row 8018. Here: an
+    # ordinary hour and an hour 24.
     labels: list = text_labels(2021)
     labels[labels.index("12/01/2021 01:00")] = datetime(2021, 12, 1, 1, 0)
     labels[labels.index("12/01/2021 24:00")] = datetime(2021, 12, 2, 0, 0)
@@ -258,6 +304,9 @@ def test_the_newest_year_may_stop_early():
 
 
 # --- what gets refused ----------------------------------------------------------------------
+
+# A message counts sheet rows as a spreadsheet program does: the header is row 1, so the
+# label at index i of a list made here is on sheet row i + 2.
 
 
 def test_a_finished_year_that_stops_early_is_refused():
@@ -314,7 +363,7 @@ def test_an_excel_era_label_that_is_an_hour_off_is_refused():
 
 
 def test_a_row_with_a_label_and_no_values_stays_as_a_missing_hour():
-    # Hour 24 of 6 Nov 2016 looks like this in the real file.
+    # Hour 24 of 6 Nov 2016 looks like this in the real file (sheet row 7465 there).
     table = sheet(EXCEL_HEADERS, excel_cells(2016))
     table.loc[7000, table.columns[1:]] = np.nan
     loads = ercot.parse_year(table, 2016, "y2016.xls", complete=True)
@@ -324,6 +373,8 @@ def test_a_row_with_a_label_and_no_values_stays_as_a_missing_hour():
 
 
 def test_rows_with_no_label_at_all_are_padding_and_are_dropped():
+    # The real 2025 file has 23 rows of empty cells after its last hour (sheet rows 8762 to
+    # 8784). The reader used here does not hand them on; any that reach parse_year go.
     table = sheet(TEXT_HEADERS, [*text_labels(2021), None, None])
     table.loc[8760:, table.columns[1:]] = np.nan
     loads = ercot.parse_year(table, 2021, "y2021.zip", complete=True)
@@ -344,6 +395,7 @@ def test_a_sheet_without_all_nine_load_columns_is_refused():
 
 def test_an_unknown_column_is_refused_only_if_it_holds_data():
     table = sheet(TEXT_HEADERS, text_labels(2021)[:24])
+    # pandas names a column without a header "Unnamed: " and its place: 10 is after ERCOT.
     table["Unnamed: 10"] = np.nan
     assert len(ercot.parse_year(table, 2021, "y2021.zip", complete=False)) == 24
     table["Unnamed: 10"] = 1.0
@@ -368,7 +420,7 @@ def test_zone_sum_gaps_lists_only_rows_that_do_not_add_up():
     assert ercot.zone_sum_gaps(loads).empty  # eight zones of i each, total 8 i
 
     loads.loc[2, "ercot"] += 700.0  # the kind of gap seen on 17 and 18 May 2021
-    loads.loc[3, "ercot"] += 0.000003  # rounding noise, as in every real row
+    loads.loc[3, "ercot"] += 0.000003  # rounding noise, as in about half the rows of 2021
     loads.loc[4, "north"] = np.nan  # cannot be judged
     gaps = ercot.zone_sum_gaps(loads)
     assert list(gaps["ts_utc"]) == [utc("2021-01-01 08:00")]
@@ -377,11 +429,19 @@ def test_zone_sum_gaps_lists_only_rows_that_do_not_add_up():
 
 # --- the container: bare .xls or a zip with one workbook --------------------------------------
 
+# Not workbooks, only their first bytes: the signature of the old binary .xls file and that
+# of a zip (an .xlsx is a zip), by which ercot.workbook_bytes tells them apart, each with a
+# few words after it.
 XLS = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"old binary workbook"
 XLSX = b"PK\x03\x04" + b"new zipped workbook"
 
 
 def zipped(**members: str | bytes) -> bytes:
+    """A zip made in memory that holds `members` (name: content), deflated as ERCOT's are.
+
+    zipfile stamps each member with the time it is written, so the bytes depend on when
+    they are made; the tests compare a file only with the bytes it was made from.
+    """
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, content in members.items():
@@ -409,6 +469,7 @@ def test_a_zip_member_that_is_not_a_workbook_is_refused():
 
 
 def test_a_zip_member_of_absurd_size_is_refused_before_unpacking(monkeypatch):
+    # config's limit is 50,000,000 bytes; with 10, the 23 bytes of XLSX are too many.
     monkeypatch.setattr(config, "MAX_WORKBOOK_BYTES", 10)
     with pytest.raises(ercot.ArchiveError, match="refusing to unpack"):
         ercot.workbook_bytes(zipped(**{"big.xlsx": XLSX}), "y2021.zip")
@@ -422,6 +483,16 @@ def test_a_web_page_is_not_a_workbook():
 def test_unreadable_workbook_bytes_raise_an_archive_error():
     with pytest.raises(ercot.ArchiveError, match="cannot be read as an Excel workbook"):
         ercot.read_first_sheet(XLSX, "y2021.zip")
+
+
+# The numbers in lying_about_its_size and damaged_zip are places of fields in the zip format
+# (PKWARE's APPNOTE.TXT, which Python's zipfile follows), in bytes from the start of a record.
+# In a member's entry in the central directory, which starts b"PK\x01\x02": 8 the flags, 10
+# the method, 20 and 24 the packed and the unpacked size, 28 and 30 the lengths of the name
+# and of the extra field, 42 where the member's own header starts, 46 the name. In the end
+# record, b"PK\x05\x06": 12 the size of the directory, 16 where it starts. In the member's
+# own header, at the start of the file: 26 the length of the name, which starts at 30, with
+# the member's data after it.
 
 
 def lying_about_its_size(content: bytes, claimed: int) -> bytes:
@@ -528,7 +599,7 @@ def test_a_zip_whose_data_stops_short_says_so():
 
 def test_a_damaged_zip_is_described_in_one_short_line():
     # zipfile's own text here quotes every byte after the header, up to 64 kB of a real
-    # file: only its start is kept.
+    # file: only its start is kept, 200 characters (ercot._MAX_QUOTED).
     with pytest.raises(ercot.ArchiveError) as caught:
         ercot.workbook_bytes(damaged_zip("name length in the header"), "Native_Load_2026.zip")
     message = str(caught.value)
@@ -586,6 +657,7 @@ def test_a_link_that_is_not_plainly_a_yearly_file_is_refused(href):
 
 
 def test_two_different_files_for_one_year_are_refused():
+    # The two 1997 links, to two different files, become links for 2020.
     page = ARCHIVE_PAGE.replace("1997 ERCOT", "2020 ERCOT")
     with pytest.raises(download.DownloadError, match="two different files for 2020"):
         download.find_archive_links(page)
@@ -593,6 +665,8 @@ def test_two_different_files_for_one_year_are_refused():
 
 # --- downloading: what is asked for, what is kept ----------------------------------------------
 
+# The addresses of the last three yearly files, as data/raw/manifest.json records them, and
+# an archive page that links them by the text that find_archive_links looks for.
 LINKS = {
     2024: "https://www.ercot.com/files/docs/2024/02/06/Native_Load_2024.zip",
     2025: "https://www.ercot.com/files/docs/2025/02/11/Native_Load_2025.zip",
@@ -602,6 +676,11 @@ PAGE = "".join(f'<a href="{url}">{year} ERCOT Hourly Load Data</a>' for year, ur
 
 
 def fetched(url: str, body: bytes, content_type: str = "application/zip") -> download.Fetched:
+    """What the client returns for `body`, with an ETag made up from the body's length.
+
+    The Last-Modified date is the one that ERCOT sent with the 2026 file now in data/raw
+    (see data/raw/manifest.json).
+    """
     return download.Fetched(
         url=url,
         body=body,
@@ -641,6 +720,7 @@ WORKBOOK_PARTS = {
     ),
 }
 # Hours of 2026 up to the end of August, September and October; one hour is lost in March.
+# The 2026 file in data/raw, posted on 6 November 2026, runs to the end of October: 7,295 rows.
 TO_AUGUST, TO_SEPTEMBER, TO_OCTOBER = 5831, 6551, 7295
 
 
@@ -653,6 +733,7 @@ def workbook_zip(labels: list[str], offset: float = 0.0) -> bytes:
     """
 
     def text(value: str) -> str:
+        """A cell that holds `value` as text, written into the cell itself."""
         return f'<c t="inlineStr"><is><t>{value}</t></is></c>'
 
     rows = ["".join(text(header) for header in [*TEXT_HEADERS, "ERCOT"])]
@@ -670,7 +751,11 @@ def workbook_zip(labels: list[str], offset: float = 0.0) -> bytes:
 
 @functools.cache
 def yearly_file(year: int, hours: int | None = None) -> bytes:
-    """The file of one year with its first `hours` hours, or with all of them."""
+    """The file of one year with its first `hours` hours, or with all of them.
+
+    Cached: each is built once, and the same arguments give the very same bytes
+    throughout a run, whatever the time stamps in the zips (see zipped).
+    """
     return workbook_zip(text_labels(year)[:hours])
 
 
@@ -687,12 +772,17 @@ class FakeClient:
         if answer is None:  # "304 Not Modified"
             assert known, "a 304 is only possible for a conditional request"
             return None
+        # The page comes as a web page; a file with no Content-Type, so that only its first
+        # bytes could give a web page away.
         return fetched(url, answer, "text/html" if url == config.ERCOT_ARCHIVE_PAGE else "")
 
 
 @pytest.fixture
 def raw(tmp_path, monkeypatch):
-    """Point the downloader at an empty raw folder."""
+    """Point the downloader at a raw folder in pytest's temporary folder.
+
+    The folder is not made here: the downloader makes it when it starts to save a file.
+    """
     folder = tmp_path / "raw"
     monkeypatch.setattr(config, "RAW_DIR", folder)
     monkeypatch.setattr(config, "RAW_ERCOT_DIR", folder / "ercot")
@@ -710,6 +800,7 @@ def served_at_first() -> dict[int, bytes]:
 
 
 def first_run(raw) -> dict[int, bytes]:
+    """Download 2024 to 2026 once, from what the server holds at first; return those files."""
     bodies = served_at_first()
     client = FakeClient({LINKS[year]: bodies[year] for year in LINKS})
     download.download_ercot(range(2024, 2027), force=False, client=client, log=lambda line: None)
@@ -986,6 +1077,7 @@ def refuse_to_read(monkeypatch, target: Path, *, after: int = 0) -> None:
         if self == target:
             reads += 1
             if reads > after:
+                # 13 is the error number that goes with "Permission denied" (errno.EACCES).
                 raise PermissionError(13, "Permission denied", str(self))
         return real(self)
 
@@ -1051,6 +1143,7 @@ OTHER_NAME = "Native_Load_2026 (1).zip"
 
 
 def in_2026_folder(raw) -> list[str]:
+    """The names of everything in ercot/2026 of the test's own raw folder, sorted."""
     return sorted(path.name for path in (raw / "ercot" / "2026").iterdir())
 
 

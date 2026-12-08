@@ -8,6 +8,23 @@ by index label) and they do not skip missing values: NaN in, NaN out.
 that cannot or should not be scored, reports how many forecasts were missing, and then
 applies the plain functions to all rows or to each group. `skill` compares two such
 tables.
+
+This module reads and writes no file, and no command runs it: it is imported in a
+notebook or a script, as in README.md, "The backtest harness". `score` and `skill` use
+these columns of a table of results:
+
+    y, yhat     the actual and the forecast, in the unit of the target (MW for this
+                project's load_mw)
+    q0.05, ...  quantile forecasts, if there are any, in the same unit
+    quality     the quality code of the hour, for `exclude_quality`
+    ts_utc      the start of the forecast hour, UTC: `skill` matches two tables on it
+    ts_local    the same instant in local time (US Central in this project's data):
+                `score` reads its calendar keys from it
+
+Nothing here reads the clock or draws a random number, so the same table always gives
+the same figures. README.md says how to use the quality codes under "Using the codes" and
+gives figures to compare with under "Yardsticks". tests/test_metrics.py checks every
+measure against sums worked out by hand.
 """
 
 from __future__ import annotations
@@ -21,6 +38,9 @@ from numpy.typing import ArrayLike
 from dfwload.backtest import quantile_level
 
 # Grouping keys that `score` works out from ts_local when the results have no such column.
+# Each is the name of a pandas datetime attribute, read from ts_local, so the values are
+# those of the local calendar: the year, the month (1 to 12), the hour of the day at which
+# the forecast hour starts (0 to 23) and the day of the week (Monday is 0, Sunday 6).
 CALENDAR_KEYS = ("year", "month", "hour", "day_of_week")
 
 
@@ -48,6 +68,9 @@ def mape(y: ArrayLike, yhat: ArrayLike) -> float:
     at the peak, and it breaks down (infinite) when an actual value is zero.
     """
     y, yhat = _as_arrays(y, yhat)
+    # A zero actual makes the division give inf, or NaN where the forecast is zero as
+    # well, and the mean is then inf or NaN too. The figure itself shows it (see the
+    # docstring), so numpy's two warnings about such a division are turned off.
     with np.errstate(divide="ignore", invalid="ignore"):
         return 100 * _mean(np.abs((yhat - y) / y))
 
@@ -70,7 +93,7 @@ def pinball_loss(y: ArrayLike, q_forecast: ArrayLike, q: float) -> float:
     the actual comes in above it, every unit of the gap costs 0.95; when the actual comes
     in below it, every unit costs only 0.05. The forecast that minimises this loss on
     average is the true quantile, which makes it the standard score for quantile
-    forecasts. For q = 0.5 it is half the absolute error.
+    forecasts. For q = 0.5 it is half the absolute error. It is in the units of the data.
     """
     if not 0 < q < 1:
         raise ValueError(f"q must lie strictly between 0 and 1, got {q}.")
@@ -121,7 +144,9 @@ def score(
     Columns: n, n_missing_forecast, mae, rmse, mape_pct and bias; pinball_<q> for every
     quantile column (q0.05 gives pinball_0.05); coverage_<level> and width_<level> for
     every pair of quantile columns placed symmetrically around the median (q0.05 with
-    q0.95 gives coverage_90 and width_90).
+    q0.95 gives coverage_90 and width_90). n and n_missing_forecast count hours,
+    mape_pct is in percent and coverage a share between 0 and 1; the other figures are
+    in the unit of y (MW for this project's load).
 
     `by` names what to group on: any column of the results ("fold", "horizon_h",
     "quality", ...), one of the calendar keys "year", "month", "hour" and "day_of_week"
@@ -132,6 +157,7 @@ def score(
     keys = [by] if isinstance(by, str) else list(by or [])
     frame = results
     for key in keys:
+        # A column of the results wins over a calendar key of the same name.
         if key in frame.columns:
             continue
         if key not in CALENDAR_KEYS:
@@ -141,8 +167,11 @@ def score(
             )
         if "ts_local" not in frame.columns:
             raise ValueError(f"Grouping by {key!r} needs a ts_local column in the results.")
+        # assign() returns a new frame: the caller's `results` gains no column.
         frame = frame.assign(**{key: getattr(frame["ts_local"].dt, key)})
 
+    # The rows left after these two cuts are what `n` and `n_missing_forecast` add up to,
+    # in the whole table and in every group.
     frame = _without_quality(frame, exclude_quality)
     frame = frame.loc[frame["y"].notna()]
     if frame.empty:
@@ -151,9 +180,15 @@ def score(
         )
 
     quantiles = {quantile_level(c): c for c in frame.columns if quantile_level(c) is not None}
+    # By level, lowest first, whatever the order of the columns in the results. This fixes
+    # the order of the pinball columns, and of the coverage and width columns after them
+    # (the widest interval first).
     quantiles = dict(sorted(quantiles.items()))
     if not keys:
         return pd.DataFrame([_summary(frame, quantiles)], index=["all"])
+    # groupby sorts the groups by their key, which fixes the order of the rows. With
+    # dropna=False the rows whose key is None or NaN are scored together, in a group of
+    # their own; left to its default, groupby would drop them without a word.
     rows = [
         dict(zip(keys, key, strict=True)) | _summary(group, quantiles)
         for key, group in frame.groupby(keys, dropna=False)
@@ -199,9 +234,12 @@ def skill(
                 "example by filtering on horizon_h."
             )
     results = _without_quality(results, exclude_quality)
+    # merge keeps the hours that both tables hold and no other. The actual is taken from
+    # `results`; the baseline's own `y` is not read.
     both = results[["ts_utc", "y", "yhat"]].merge(
         baseline_results[["ts_utc", "yhat"]], on="ts_utc", suffixes=("", "_baseline")
     )
+    # Of those, only the hours with an actual and with both forecasts.
     both = both.dropna()
     if both.empty:
         raise ValueError("The two result tables have no scored hour in common.")
@@ -212,7 +250,11 @@ def skill(
 
 
 def _summary(rows: pd.DataFrame, quantiles: dict[float, str]) -> dict[str, float]:
-    """Every measure for one group of rows (their actuals are known to be present)."""
+    """Every measure for one group of rows (their actuals are known to be present).
+
+    `quantiles` maps a level to the name of its column, lowest level first.
+    """
+    # A row is scored only if its point forecast and every quantile are there.
     scored = rows.loc[rows[["yhat", *quantiles.values()]].notna().all(axis=1)]
     y, yhat = scored["y"], scored["yhat"]
     summary = {
@@ -228,8 +270,13 @@ def _summary(rows: pd.DataFrame, quantiles: dict[float, str]) -> dict[str, float
     for level, column in quantiles.items():
         # The partner of the 0.05 quantile is the 0.95 one: together they bound the central
         # 90 % of the forecast distribution.
+        # 1 - level is rounded before it is looked up because floats do not always
+        # subtract cleanly: 1 - 0.07 is 0.9299999999999999, not the 0.93 that the name
+        # q0.93 gives. Nine decimals undo that and keep any level written with up to nine.
         partner = quantiles.get(round(1 - level, 9))
         if level < 0.5 and partner is not None:
+            # The share between the two quantiles, in percent: 90 for 0.05 and 0.95. For
+            # 0.013 and 0.987 the name ends in 97.4, not in 97.39999999999999.
             nominal = f"{round(100 * (1 - 2 * level), 6):g}"
             summary[f"coverage_{nominal}"] = coverage(y, scored[column], scored[partner])
             summary[f"width_{nominal}"] = mean_width(scored[column], scored[partner])

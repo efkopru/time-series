@@ -4,6 +4,38 @@ Nothing here touches the network. The client runs on a fake site whose answers p
 through urllib3 as a real download's would, so Content-Encoding and Content-Length
 are handled by the same code. The half-year files are synthetic and small, written
 the way EIA writes them; North Central's value in hour number i is 10000 + i.
+
+What is pinned, in dfwload.download: the HTTP client (Client.get), on the path that
+keeps a body gzip-compressed as sent, which only EIA's half-year files take, with
+its limits on size and its refusals; download_eia, from the file list to the
+manifest entry: what it asks for on a first run and on later ones, what it keeps,
+what it refuses, and what an interruption or a locked or full disk leaves behind;
+read_manifest; and which sources download_all fetches. eia.read_operational then
+reads what was saved, as `uv run dfwload compare` does. The README gives the
+background under "Extending the comparison with EIA's data", "When a site says no",
+"Interrupting a command" and, for the notice about EIA's terms, "Sources, licences
+and attribution".
+
+Nothing in data/ is read or written. The fixture `raw` points config at pytest's
+temporary folder, the fake site is mounted for https:// on the client's own
+session, and tests/conftest.py fails any request that would reach the network. One
+test is skipped where the file system tells names apart by their capital letters,
+as most Linux file systems do; on Windows it runs. To run this file alone:
+
+    uv run pytest tests/test_download_eia.py
+
+Copied from EIA: the first line of a half-year file (HEADER), as every file in
+data/raw/eia has it, and the form of its rows and times; the header of EIA's file
+list (LIST_HEADER) and the form of its rows, as the list was on 4 December 2026;
+and what EIA's server sent with a file that day: Content-Type
+application/octet-stream, an ETag in its own form, Content-Encoding gzip for a
+client that accepts it, and a Last-Modified date (LAST_MODIFIED). Made up: the
+values, and that a file holds only ERCOT's Coast and North Central, where EIA's
+hold every sub-region of eight to ten balancing authorities. The dates in the
+expected lines follow from the hour counts: hour number i of a half-year starts i
+hours after 00:00 Central time on 1 January or 1 July, so the 100 hours of
+2026_Jul_Dec that usual() serves end with the hour starting 03:00 CDT on 5 July.
+The sizes in them are those of the bytes the fake site sent.
 """
 
 from __future__ import annotations
@@ -30,9 +62,16 @@ import urllib3
 
 from dfwload import config, download, eia
 
+# Any warning fails the test that triggers it.
 pytestmark = pytest.mark.filterwarnings("error")
 
+# The Last-Modified date that EIA's server sent on 4 December 2026 with its file list and
+# with EIA930_SUBREGION_2026_Jul_Dec.csv. data/raw/manifest.json no longer shows it: that
+# file was fetched again on 5 December 2026 (Last-Modified Sat, 05 Dec 2026 15:42:19 GMT).
+# The fake site sends it with every file; it only has to come back unchanged, in the
+# test's manifest and as If-Modified-Since.
 LAST_MODIFIED = "Thu, 03 Dec 2026 15:43:02 GMT"
+# The words that HTTP puts after these status codes; the fake site says "Not OK" for others.
 REASONS = {200: "OK", 304: "Not Modified", 403: "Forbidden"}
 
 
@@ -102,6 +141,7 @@ class Site(requests.adapters.BaseAdapter):
         return response
 
     def close(self):
+        """Nothing to close: the fake site opens no connection."""
         pass
 
     def asked(self) -> list[tuple[str, str | None]]:
@@ -119,11 +159,21 @@ def client_on(site: Site) -> tuple[download.Client, list[float]]:
 
 @functools.cache
 def gz(data: bytes) -> bytes:
+    """`data` gzip-compressed, with a time of 0 in the gzip header as in EIA's own files.
+
+    So the same data gives the same bytes on every run. Cached, as the same half-year is
+    compressed again and again.
+    """
     return gzip.compress(data, mtime=0)
 
 
 def answer(wire: bytes, coding: str | None = "gzip") -> tuple[int, dict[str, str], bytes]:
-    """A 200 with the headers EIA sends along; `wire` is the body exactly as it travels."""
+    """A 200 with the headers EIA sends along; `wire` is the body exactly as it travels.
+
+    The ETag has the form of EIA's, hexadecimal digits and then :0 (see the etag entries
+    in data/raw/manifest.json), and is made from the body, so that another body gets
+    another ETag. `coding` is the Content-Encoding, or None for no such header.
+    """
     headers = {
         "Content-Type": "application/octet-stream",
         "Last-Modified": LAST_MODIFIED,
@@ -141,23 +191,35 @@ def gzipped(data: bytes) -> tuple[int, dict[str, str], bytes]:
 
 
 def plain(data: bytes) -> tuple[int, dict[str, str], bytes]:
-    """A file as it comes without compression, like EIA's file list."""
+    """A file sent without compression; the fake site sends EIA's file list this way.
+
+    EIA's own server compresses the list for a client that accepts gzip, as the
+    downloader's does, and the client undoes that on arrival (the first test of the
+    client below), so the list reads the same either way.
+    """
     return answer(data, coding=None)
 
 
 # --- EIA's files, written here -----------------------------------------------------------------
 
+# US Central time, the zone that config.LOCAL_TZ names. It is named here again, so that the
+# times in the made-up files do not pass through the code under test.
 CENTRAL = ZoneInfo("America/Chicago")
 HOUR = timedelta(hours=1)
+# The first line of every half-year file in data/raw/eia, copied from them.
 HEADER = (
     '"Balancing Authority","Data Date","Hour Number","Sub-Region","Demand (MW)",'
     '"Local Time at End of Hour","UTC Time at End of Hour"'
 )
+# The first line of EIA's file list (config.EIA_FILE_LIST_URL), as it was on 4 December 2026.
 LIST_HEADER = (
     '"#SURVEY","FILENAME","CONTENT_FILENAME","DESCRIPTION","YEAR","PERIOD","MONTHS",'
     '"LAST_UPDATED","LAST_REVISED"'
 )
+# The four half-years that usual() serves, oldest first. The fixture `raw` makes 2025 EIA's
+# first year, so no earlier half-year is missing from the file list.
 LISTED = [(2025, "Jan_Jun"), (2025, "Jul_Dec"), (2026, "Jan_Jun"), (2026, "Jul_Dec")]
+# The name of the newest half-year's file; a copy kept gzip-compressed adds .gz to it.
 NEWEST = eia.file_name(2026, "Jul_Dec")
 OTHER = "EIA930_SUBREGION_2026_Jul_Dec (1).csv.gz"  # what a browser calls a second download
 
@@ -174,15 +236,27 @@ def first_hour(year: int, half: str) -> datetime:
 
 
 def hours_in(year: int, half: str) -> int:
+    """How many hours a half-year has, from midnight to midnight in Central time.
+
+    January to June: 181 days of 24 hours less the hour that the clock skips in March,
+    which is 4,343 (4,367 in a leap year). July to December: 184 days and the hour that
+    comes twice in November, which is 4,417.
+    """
     end = datetime(year, 7, 1) if half == "Jan_Jun" else datetime(year + 1, 1, 1)
     return (end.replace(tzinfo=CENTRAL).astimezone(UTC) - first_hour(year, half)) // HOUR
 
 
 def row(sub_region: str, start: datetime, demand: str) -> str:
-    """ERCOT's row for one sub-region in the hour that starts at `start` (UTC)."""
+    """ERCOT's row for one sub-region in the hour that starts at `start` (UTC).
+
+    As in EIA's files, the Data Date is the local day on which the hour starts, the
+    Hour Number counts the hours of that day as they pass, and both times are those of
+    the end of the hour, in Central time and in UTC.
+    """
     end = start + HOUR
     local_start = start.astimezone(CENTRAL)
     midnight = datetime.combine(local_start.date(), time(0), tzinfo=CENTRAL)
+    # Two times in different zones subtract as instants: the hours that really passed.
     number = (start - midnight) // HOUR + 1  # Hour 1 is 00:00 to 01:00 local
     fields = [f"{local_start:%m/%d/%Y}", str(number), sub_region, demand]
     return ",".join(["ERCO", *fields, clock(end.astimezone(CENTRAL)), clock(end)])
@@ -195,6 +269,10 @@ def half_year(
     """A half-year file with North Central's first `hours` hours (all by default).
 
     North Central's value is empty in the hours of `blank`. Coast's rows come between.
+    Only these two of ERCOT's sub-regions are there, Coast's row first in each hour as
+    in EIA's files, so North Central's row for hour number i is on line 3 + 2 * i (the
+    header is line 1). Cached: a whole half-year is almost 9,000 lines, and many tests
+    ask for the same one.
     """
     start = first_hour(year, half)
     hours = hours_in(year, half) if hours is None else hours
@@ -220,7 +298,13 @@ def edited(data: bytes, hour: int, field: int, text: str) -> bytes:
 
 
 def file_list(halves) -> bytes:
-    """EIA's file list: a quoted header, then the three kinds of file of every half-year."""
+    """EIA's file list: a quoted header, then the three kinds of file of every half-year.
+
+    The rows have the form of those on EIA's list of 4 December 2026. Their two time
+    stamps are the ones that list gave EIA930_SUBREGION_2019_Jan_Jun.csv, in US Eastern
+    time (data/raw/manifest.json has the same instant as that file's Last-Modified). The
+    downloader does not read them.
+    """
     lines = [LIST_HEADER]
     for year, half in halves:
         for kind in ("BALANCE", "INTERCHANGE", "SUBREGION"):
@@ -233,6 +317,7 @@ def file_list(halves) -> bytes:
 
 
 def url_of(year: int, half: str) -> str:
+    """The address of a half-year's file, built as download_eia builds it."""
     return config.EIA_SIX_MONTH_FILES_URL + eia.file_name(year, half)
 
 
@@ -255,7 +340,12 @@ def eia_site(files: dict) -> Site:
 
 @pytest.fixture
 def raw(tmp_path, monkeypatch):
-    """An empty data/raw, with EIA's first year moved to 2025 to keep the files few."""
+    """data/raw in pytest's temporary folder, with EIA's first year moved to 2025.
+
+    Moving the first year keeps the files few. The folder is not made here: the
+    downloader makes it when it starts to save a file, so a run that stops before that
+    leaves no folder at all.
+    """
     folder = tmp_path / "raw"
     monkeypatch.setattr(config, "RAW_DIR", folder)
     monkeypatch.setattr(config, "RAW_EIA_DIR", folder / "eia")
@@ -265,7 +355,11 @@ def raw(tmp_path, monkeypatch):
 
 
 def run(site: Site, years=(2025, 2026), *, force: bool = False) -> tuple[list[str], list[float]]:
-    """download_eia with a real client on `site`: the lines it logged and the waits."""
+    """download_eia with a real client on `site`: the lines it logged and the waits.
+
+    When the years leave anything to fetch, the first two lines are the notice about
+    EIA's terms and the line that says how far EIA's file list reaches.
+    """
     client, waits = client_on(site)
     lines: list[str] = []
     download.download_eia(years, force=force, client=client, log=lines.append)
@@ -273,14 +367,20 @@ def run(site: Site, years=(2025, 2026), *, force: bool = False) -> tuple[list[st
 
 
 def manifest(raw: Path) -> dict:
+    """data/raw/manifest.json as it stands, read as JSON."""
     return json.loads((raw / "manifest.json").read_text(encoding="utf-8"))
 
 
 def key(year: int, half: str, suffix: str = ".gz") -> str:
+    """The manifest's name for a half-year's copy: its path under data/raw.
+
+    It ends in .gz, as a copy kept gzip-compressed does, unless `suffix` says otherwise.
+    """
     return f"eia/{year}_{half}/{eia.file_name(year, half)}{suffix}"
 
 
 def in_folder(raw: Path, year: int, half: str) -> list[str]:
+    """The names of everything in a half-year's folder, sorted."""
     return sorted(path.name for path in (raw / "eia" / f"{year}_{half}").iterdir())
 
 
@@ -303,6 +403,8 @@ def saved(year: int, half: str, site: Site, through: str, suffix: str = ".gz") -
 
 # --- the client --------------------------------------------------------------------------------
 
+# An address under .example, a name that is kept for examples and that no real site has,
+# and some 32 kB of text that compresses well. The client does not read what the text says.
 URL = "https://a.example/EIA930_SUBREGION_2026_Jul_Dec.csv"
 TEXT = b'"Balancing Authority","Data Date"\n' + b"ERCO,05/27/2019\n" * 2000
 
@@ -314,11 +416,14 @@ def test_the_default_path_still_undoes_gzip_for_the_other_sources():
     assert got.body == TEXT and got.content_encoding is None
 
 
+# HTTP takes the name of a compression in any letter case, and the spaces around a
+# header's value are not part of it.
 @pytest.mark.parametrize("coding", ["gzip", " GZIP "])
 def test_keep_gzip_asks_for_gzip_only_and_returns_the_bytes_as_they_came(coding):
     wire = gz(TEXT)
     site = Site({URL: answer(wire, coding)})
     client, _ = client_on(site)
+    # What the manifest would hold for an older copy: made up, a day before LAST_MODIFIED.
     known = {"etag": '"older:0"', "last_modified": "Wed, 02 Dec 2026 15:43:02 GMT"}
     got = client.get(URL, pause=0, known=known, keep_gzip=True)
     assert got == download.Fetched(
@@ -338,6 +443,7 @@ def test_keep_gzip_takes_an_uncompressed_body_as_it_is(coding):
     assert got.body == TEXT and got.content_encoding is None
 
 
+# Three other compressions of HTTP, and gzip applied twice.
 @pytest.mark.parametrize("coding", ["br", "deflate", "gzip, gzip", "zstd"])
 def test_keep_gzip_refuses_any_other_compression_before_reading_the_body(coding):
     site = Site({URL: answer(gz(TEXT), coding)})
@@ -364,8 +470,8 @@ def test_a_body_shorter_than_its_content_length_is_a_failed_request(keep_gzip):
 
 
 def test_max_bytes_counts_the_bytes_on_the_wire(monkeypatch):
-    noise = random.Random(0).randbytes(5000)  # does not compress
-    small = gz(bytes(100_000))  # about 100 bytes that unpack to 100 kB
+    noise = random.Random(0).randbytes(5000)  # does not compress; the seed fixes the bytes
+    small = gz(bytes(100_000))  # about 130 bytes that unpack to 100 kB
     other = "https://a.example/small.csv"
     site = Site({URL: gzipped(noise), other: answer(small)})
     client, _ = client_on(site)
@@ -427,6 +533,7 @@ def test_a_file_sent_uncompressed_is_kept_as_it_came_without_gz(raw, coding):
 
 
 def test_the_notice_comes_before_the_first_request_with_the_month_of_the_run(raw, monkeypatch):
+    # The run's clock reads 3 February 2027 whatever the day, so the notice names Feb 2027.
     class February(datetime):
         @classmethod
         def now(cls, tz=None):
@@ -538,9 +645,12 @@ def test_an_answer_whose_header_and_body_disagree_about_gzip_is_refused(raw):
     assert not raw.exists()
 
 
+# The start of a page that a site may send in place of a file when it turns a client away.
 PAGE = b"<!DOCTYPE html>\n<html><head><title>Access Denied</title></head></html>\n"
 
 
+# What comes before the first tag stays inside the first 4,096 bytes of the body, once
+# unpacked: all that the downloader looks at for a web page (download._SNIFFED_BYTES).
 @pytest.mark.parametrize("compressed", [True, False], ids=["gzip", "as it is"])
 @pytest.mark.parametrize(
     "before",
@@ -617,7 +727,7 @@ def test_a_time_or_a_number_that_python_cannot_work_with_is_refused_like_any_oth
 
 
 def test_an_older_half_year_that_stops_early_is_refused_but_the_newest_may(raw):
-    cut = gzipped(half_year(2025, "Jul_Dec", hours_in(2025, "Jul_Dec") - 24))
+    cut = gzipped(half_year(2025, "Jul_Dec", hours_in(2025, "Jul_Dec") - 24))  # no 31 December
     site = eia_site({**usual(), (2025, "Jul_Dec"): cut})
     with pytest.raises(download.DownloadError) as caught:
         run(site, [2025])
@@ -728,6 +838,8 @@ def test_an_unchanged_copy_that_is_wrong_in_another_way_is_left_for_the_reader_t
 
 
 def test_the_limits_hold_on_the_wire_and_after_unpacking(raw, monkeypatch):
+    # config's two limits are 64,000,000 bytes each. Lower ones here make the small files
+    # made here too large: a whole half-year is some 50 kB compressed, 630 kB unpacked.
     site = eia_site(usual())
     wire = site.answers[url_of(2026, "Jan_Jun")][2]
     assert len(wire) > 1000
@@ -883,6 +995,7 @@ def refuse_to_read(monkeypatch, target: Path, *, after: int = 0) -> None:
             if self == target:
                 reads += 1
                 if reads > after:
+                    # 13 is the error number that goes with "Permission denied" (errno.EACCES).
                     raise PermissionError(13, "Permission denied", str(self))
             return real(self, *args, **kwargs)
 
@@ -989,6 +1102,7 @@ def test_a_manifest_that_the_system_will_not_let_be_read_stops_the_run(raw, monk
 
 def test_a_manifest_that_is_not_utf8_text_is_damaged_and_still_to_be_deleted(raw):
     raw.mkdir()
+    # E9 is how Latin-1 writes an e with an acute accent; in UTF-8 it cannot stand there.
     (raw / "manifest.json").write_bytes(b'{"eia/2026_Jan_Jun/notes.txt": {"url": "caf\xe9"}}')
     with pytest.raises(download.DownloadError) as caught:
         download.read_manifest()
@@ -1197,7 +1311,7 @@ def refuse_to_replace(monkeypatch, target: Path) -> None:
 
     def replace(source, destination):
         if Path(destination) == target:
-            raise PermissionError(13, "Access is denied")
+            raise PermissionError(13, "Access is denied")  # Windows' words for that error
         return real(source, destination)
 
     monkeypatch.setattr(os, "replace", replace)
@@ -1311,6 +1425,7 @@ def test_a_manifest_that_cannot_be_rewritten_for_want_of_space_is_put_right_by_t
 
 
 def test_a_plain_download_never_fetches_eia_and_only_eia_fetches_nothing_else(monkeypatch):
+    # Each source's download is replaced by a stand-in that notes its name; no client is made.
     called = []
     for name in ("download_census", "download_ercot", "download_weather", "download_eia"):
         monkeypatch.setattr(download, name, lambda *args, name=name, **kwargs: called.append(name))
@@ -1329,7 +1444,7 @@ def test_only_eia_contacts_eia_and_no_other_site(raw, monkeypatch):
     monkeypatch.setattr(download, "Client", lambda: client)
     lines: list[str] = []
     download.download_all([2025, 2026], only="eia", log=lines.append)
-    assert len(site.sent) == 5
+    assert len(site.sent) == 5  # the file list and the four half-years
     assert {urlsplit(request.url).netloc for request in site.sent} == {"www.eia.gov"}
     # The notices about the other sites' terms belong to runs that contact those sites.
     others = ("ercot", "open-meteo", "census")

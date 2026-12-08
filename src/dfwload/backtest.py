@@ -22,6 +22,26 @@ What the slicing cannot see is how a column was made. A feature computed over th
 whole table beforehand (a centred rolling mean, a back-fill, a lag of the target
 that is then listed in `known_future`) can carry later hours into earlier rows.
 Build such features inside the model, from `history`.
+
+This module reads and writes no file, and no command runs it: `backtest` is called
+from a notebook or a script with a table that is already in memory. For this project
+that is data/processed/dataset_hourly.parquet, which `uv run dfwload build` makes
+(README.md, "What is where", lists its columns). The harness cuts and counts on
+instants in UTC, and an hour is named by its START. Lead times, histories and
+horizons are counted in elapsed hours; the local calendar comes in where
+`operating_day_folds` cuts the test windows at local midnights.
+
+The harness reads no clock and draws no random number. The same data, the same
+folds and a model that answers the same way give the same table of results, row
+for row. `backtest` calls fit() on the model object it is given, not on a copy,
+so what fit() leaves in the object is still there when the run ends, and when the
+same object is backtested again. The harness sets no random seed: a model that
+draws random numbers gives the same results twice only if it fixes a seed of its
+own.
+
+README.md, "The backtest harness", describes the calls and the result table and has
+a run to try; "Yardsticks" gives figures measured with this harness.
+tests/test_backtest.py pins the behaviour on made-up data.
 """
 
 from __future__ import annotations
@@ -38,8 +58,12 @@ import pandas as pd
 
 from dfwload import config
 
+# The step of the data: each row is one hour. `train_hours`, `step` and `horizon_h` are
+# counted in these elapsed hours, as the lead time is, never in hours of the wall clock.
 HOUR = pd.Timedelta(hours=1)
 
+# The name of a quantile column: q, then the level written as 0 and its decimals, as in
+# q0.05, q0.5 or q0.95. quantile_level() reads the level from it.
 _QUANTILE_NAME = re.compile(r"q(0\.\d+)")
 
 
@@ -123,6 +147,11 @@ def operating_day_folds(
     is the easy case, and a little too kind: the model knows the load right up to midnight.
     `lead_hours=10` imitates a forecast issued at 14:00 the day before, which is closer to
     how day-ahead forecasts are made. The lead is counted in elapsed hours.
+
+    `first_day` and `last_day` are calendar days of the zone `tz`, given as text such as
+    '2026-01-31' or as dates; a value with a time zone, or with a time of day other than
+    midnight, is refused. The folds come back in time order, and their three times are
+    UTC instants.
     """
     first, last = _as_day(first_day), _as_day(last_day)
     if last < first:
@@ -135,6 +164,9 @@ def operating_day_folds(
     # One midnight more than there are days. Each day ends at the midnight that starts the
     # next one, so consecutive windows share an edge: no hour is left out or used twice.
     days = pd.date_range(first, last + pd.Timedelta(days=1), freq="D")
+    # tz_localize refuses a midnight that the clock of the zone skips or shows twice.
+    # With the default zone that cannot happen: US Central time changes its clocks at
+    # 02:00.
     midnights = days.tz_localize(tz).tz_convert("UTC")
     lead = pd.Timedelta(hours=lead_hours)
     return [
@@ -184,6 +216,16 @@ def backtest(
     A test window that the data covers only in part (the last, unfinished day) yields rows
     for the hours that exist. A window without any rows is an error, as is a fold without
     history.
+
+    `data` is hourly: each row is one hour, named in `time_col` by the UTC instant at which
+    it starts. The rows must be in time order with no hour twice (_checked_times); an hour
+    may be missing. `train_hours` is counted in elapsed hours back from the origin.
+
+    The rows of the result are in the order of the folds and, within a fold, of the data,
+    and the index counts them from 0. The hour is named ts_utc in the result whatever
+    `time_col` is called in the data (metrics.skill matches two tables on that name).
+    step is a whole number and horizon_h a float; y, yhat and the quantiles are in the
+    unit of the target. Quantile columns come lowest level first.
     """
     times = _checked_times(data, time_col)
     folds = _checked_folds(folds)
@@ -199,6 +241,8 @@ def backtest(
     pieces = []
     for number, fold in enumerate(folds):
         where = f"Fold {number} (origin {fold.origin})"
+        # Both cuts take their first instant and leave out their last: the history is
+        # [history_start, origin) and the test window [test_start, test_end).
         history_start = times.iloc[0] if train_hours is None else fold.origin - train_hours * HOUR
         history_rows = _rows(times, history_start, fold.origin)
         test_rows = _rows(times, fold.test_start, fold.test_end)
@@ -221,6 +265,8 @@ def backtest(
         # values freely: neither `data` nor the frames of another call change.
         refitted = number % refit_every == 0
         if refitted:
+            # What fit() returns is not used: the model object itself has to keep what it
+            # learned, because predict() is called on that same object.
             model.fit(data.iloc[history_rows])
         prediction = model.predict(data.iloc[history_rows], known_ahead.iloc[test_rows])
         forecast = _checked_forecast(
@@ -232,6 +278,10 @@ def backtest(
             lead=fold.test_start > fold.origin,
         )
 
+        # The columns of the result, in the order of the docstring. Each is one value for
+        # the whole fold or a Series that carries the row labels of `data`, and pandas
+        # sets Series side by side by label: this is why _checked_forecast puts those
+        # labels on the forecast.
         columns = {"fold": number, "origin": fold.origin, "ts_utc": test[time_col]}
         if "ts_local" in data.columns:
             columns["ts_local"] = test["ts_local"]
@@ -249,6 +299,8 @@ def backtest(
 
 def quantile_level(column: object) -> float | None:
     """The quantile a column holds, read from its name: 0.05 for "q0.05", None otherwise."""
+    # The pattern also matches q0.0, but a level of 0 is no quantile: metrics.pinball_loss
+    # needs a level strictly between 0 and 1.
     match = _QUANTILE_NAME.fullmatch(column) if isinstance(column, str) else None
     if match is None or float(match.group(1)) == 0:
         return None
@@ -326,7 +378,11 @@ def _checked_folds(folds: Iterable[Fold]) -> list[Fold]:
 def _future_columns(
     data: pd.DataFrame, target: str, time_col: str, known_future: Sequence[str]
 ) -> list[str]:
-    """The columns of the test window that the model is allowed to see."""
+    """The columns of the test window that the model is allowed to see.
+
+    The timestamps come first (time_col, then ts_local if the data has it), then the
+    known_future columns that are not among them, in the order given.
+    """
     if target not in data.columns:
         raise ValueError(f"The data has no target column {target!r}.")
     known_future = [known_future] if isinstance(known_future, str) else list(known_future)

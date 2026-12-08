@@ -9,6 +9,41 @@ come with the project: the rule remakes both of them from the table's own
 paired_hours and ratio columns. They are taken as compare takes them, the table
 line by line and the flags file record by record, so a copy that an editor
 saved in its own style passes as it does there.
+
+What is tested: src/dfwload/compare.py, and the `compare` command of
+src/dfwload/cli.py. The rule and the reasons for its numbers are written out in
+src/dfwload/config.py, under "data quality". README.md has the rule in "The rule
+behind `sources_disagree`", the command and its report in "Extending the
+comparison with EIA's data", and what a stopped write leaves behind in
+"Interrupting a command".
+
+What the tests read and write: nothing in the project's data/ folder, and
+nothing on the network (tests/conftest.py makes any request fail). The fixture
+`root` points config at the temporary folder that pytest makes for a test, and
+every file that a test writes goes there. Six tests read the files in reference/
+as they stand and write nothing there: the three under "the flags file" read the
+flags file, and the three at the end read both. Two more read the text of
+tests/test_data_integrity.py: the tests that the report of `compare` names must
+be there, and the day up to which one of them counts must be compare's own.
+
+How to run it: `uv run pytest tests/test_compare.py`, 264 tests when every
+parametrized case is counted (add `--collect-only -q` to count them again). None
+is skipped for want of data. Three are skipped where marking a file read-only
+does not stop the user from writing to it (see marked_read_only).
+
+Where the expected figures come from. The thresholds are config's DISAGREE_*
+constants: 20 paired hours, 60 days either side, 61 usable days, 2 and 3
+percent, and the step between 2 and 5 December 2025. The ratios, usual levels
+and deviations are those of made-up series and are counted off by hand: the
+comment beside a figure or at the head of its section says how, or the
+docstring of the helper that makes the series (rule, Sources, series_over). A
+few figures come from the real files instead (the files in reference/,
+data/raw/manifest.json and data/processed/load_hourly.parquet): the comment
+beside each says which, and where to find it again. The lines of the report
+and the error messages are spelled out here a second time, so a change of
+wording in compare.py fails a test, and the failure shows the new line. One
+test draws random fractions, from a fixed seed. No test reads the clock, and
+neither does compare.py, so the day on which the tests run changes nothing.
 """
 
 from __future__ import annotations
@@ -34,20 +69,25 @@ import pytest
 
 from dfwload import build, cli, compare, config, download, eia
 
+# Any warning fails the test that triggers it.
 pytestmark = pytest.mark.filterwarnings("error")
 
 # The reference files as they come with the project, named before any test moves config.
 REFERENCE_TABLE = config.ARCHIVE_VS_OPERATIONAL_CSV
 REFERENCE_FLAGS = config.QUALITY_FLAGS_CSV
 ONE_DAY = timedelta(days=1)
+# The byte-order mark of UTF-8: the three bytes EF BB BF, which a spreadsheet program may put
+# at the start of a file that it saves.
 BOM = codecs.BOM_UTF8
 
 
 def day(text: str) -> date:
+    """The calendar day written as `text`, such as "2026-03-08"."""
     return date.fromisoformat(text)
 
 
 def days_from(first: date, last: date) -> list[date]:
+    """Every calendar day from `first` to `last`, both included, in order."""
     return [first + ONE_DAY * n for n in range((last - first).days + 1)]
 
 
@@ -61,6 +101,7 @@ def local_hours(first: str, last: str) -> pd.DatetimeIndex:
 
 
 def central(text: str) -> pd.Timestamp:
+    """The instant, in UTC, of a time on the Central wall clock such as "2026-05-31 23:00"."""
     return pd.Timestamp(text, tz=config.LOCAL_TZ).tz_convert("UTC")
 
 
@@ -84,9 +125,9 @@ def as_compared(path: Path) -> str:
         (Fraction(1, 2_000_000), "0.000000"),  # 0.0000005, a tie: to the even 0
         (Fraction(3, 2_000_000), "0.000002"),  # 0.0000015, a tie: up to the even 2
         (Fraction(5, 2_000_000), "0.000002"),  # 0.0000025, a tie: down to the even 2
-        (Fraction(1_999_999, 2_000_000), "1.000000"),
-        (Fraction(1_997_485, 2_000_000), "0.998742"),
-        (Fraction(-3, 2_000_000), "-0.000002"),
+        (Fraction(1_999_999, 2_000_000), "1.000000"),  # 0.9999995, a tie: up to the even 1.000000
+        (Fraction(1_997_485, 2_000_000), "0.998742"),  # 0.9987425, a tie: down to the even 2
+        (Fraction(-3, 2_000_000), "-0.000002"),  # below zero a tie goes to the even one too
         (Fraction(-5, 2_000_000), "-0.000002"),
         (Fraction(-1, 2_000_000), "0.000000"),  # never "-0.000000"
         (Fraction(-1, 3_000_000), "0.000000"),
@@ -110,10 +151,15 @@ def test_writing_a_figure_is_exact_however_large_the_denominator():
 
 
 def test_writing_a_figure_agrees_with_decimal_arithmetic():
+    # The seed is fixed, so every run draws the same 3,000 fractions, and a failure comes
+    # back the same on the next run.
     rng = np.random.default_rng(2026)
     numerators = rng.integers(-(10**12), 10**12, size=3000).tolist()
-    # Half a millionth over 2,000,000: a third of these are ties.
+    # The last 1,000 have the denominator 2,000,000, so each is a whole number of
+    # half-millionths: with an odd numerator, as 499 of them have with this seed, it is a tie.
     denominators = [*rng.integers(1, 10**12, size=2000).tolist(), *[2_000_000] * 1000]
+    # 80 significant digits leave no doubt at 6 decimals: a tie comes out exact, and any other
+    # quotient lies more than 5e-19 away from one, as no denominator reaches 10**12.
     with decimal.localcontext(prec=80):
         for numerator, denominator in zip(numerators, denominators, strict=True):
             exact = Decimal(numerator) / Decimal(denominator)
@@ -123,8 +169,13 @@ def test_writing_a_figure_agrees_with_decimal_arithmetic():
 
 
 # --- step 1: pairing the hours ---------------------------------------------------------------
+# The steps are those of the rule as src/dfwload/config.py numbers them, under "data quality".
+# Both series are made up, in MW by the UTC start of the hour: with the archive at 1,000,000
+# MW, an operational value of 1,010,000 MW is a ratio of exactly 1.010000.
 
 
+# The two days on which the Central clock changes: 8 March 2026 has 23 hours, and 2 November
+# 2025 has 25.
 @pytest.mark.parametrize(("middle", "hours"), [("2026-03-08", 23), ("2025-11-02", 25)])
 def test_an_hour_belongs_to_the_local_day_on_which_it_starts(middle, hours):
     first, last = day(middle) - ONE_DAY, day(middle) + ONE_DAY
@@ -203,7 +254,12 @@ def test_two_series_without_an_hour_in_common_are_refused():
 
 
 # --- steps 2 to 5: usable days, usual level, deviation, windows ----------------------------------
+# A row is pinned as the table writes it (compare.Day.line), with its fields in the order of
+# the header: day,paired_hours,ratio,eligible,usual,deviation,flagged.
 
+# 185 days up to 2 December 2025, the two days of the step, and 117 from 5 December on. When
+# every day is usable, every day on a side has in its reach the 61 usable days that a usual
+# level needs: the first and the last day of a side have exactly 61.
 RULE_FIRST, RULE_LAST = date(2025, 6, 1), date(2026, 3, 31)  # 304 days, the step inside
 
 
@@ -227,12 +283,14 @@ def rule(
 
 
 def flagged_days(rows: dict[date, compare.Day]) -> list[date]:
+    """The days that the rule flagged, in date order."""
     return [each for each, row in rows.items() if row.flagged]
 
 
 def test_3_and_4_december_2025_lie_on_no_side_of_the_step_and_have_no_usual_level():
     rows = rule({"2025-12-03": "1.050000", "2025-12-04": "0.950000"})
-    # Usable all the same (C1): the step plays no part in that.
+    # Usable all the same: the step plays no part in that (see the docstring of
+    # compare.rule_rows).
     assert rows[day("2025-12-03")].line() == "2025-12-03,24,1.050000,1,,,0"
     assert rows[day("2025-12-04")].line() == "2025-12-04,24,0.950000,1,,,0"
     assert rows[day("2025-12-02")].usual_text == rows[day("2025-12-05")].usual_text == "1.000000"
@@ -277,6 +335,8 @@ def test_a_window_blocks_the_days_of_its_hours_on_the_wall_clock(tmp_path):
         b"2025-10-01 00:00,2025-10-03 00:00,sources_disagree,made by the rule,test\n"
     )
     blocked = compare.blocked_days(build.read_quality_flags(path))
+    # The sources_disagree window blocks no day: step 2 of the rule takes only the suspect and
+    # load_shed windows.
     assert sorted(blocked) == [
         day("2025-09-10"),
         day("2025-09-11"),
@@ -288,6 +348,8 @@ def test_a_window_blocks_the_days_of_its_hours_on_the_wall_clock(tmp_path):
     assert [each for each, row in rows.items() if not row.eligible] == sorted(blocked)
 
 
+# config.DISAGREE_START_AT is 3 percent: a ratio at it, above and below a usual level of 1, and
+# one a millionth short of it either way.
 @pytest.mark.parametrize(
     ("ratio", "window"),
     [("1.030000", True), ("0.970000", True), ("1.029999", False), ("0.970001", False)],
@@ -298,6 +360,7 @@ def test_a_window_needs_a_day_at_3_percent_or_more(ratio, window):
     assert row.flagged is window
 
 
+# The same for config.DISAGREE_EXTEND_AT, 2 percent, on the day after a day at 3 percent.
 @pytest.mark.parametrize(
     ("ratio", "joins"),
     [("1.020000", True), ("0.980000", True), ("1.019999", False), ("0.980001", False)],
@@ -362,6 +425,7 @@ def test_the_table_has_its_header_and_one_line_per_day():
     rows = list(rule({"2026-02-10": "1.030000"}).values())
     lines = compare.table_text(rows).split("\n")
     assert lines[0] == "day,paired_hours,ratio,eligible,usual,deviation,flagged"
+    # The header, a line per day, and the empty text that split leaves after the last line end.
     assert lines[-1] == "" and len(lines) == len(rows) + 2
     assert "2026-02-10,24,1.030000,1,1.000000,0.030000,1" in lines
 
@@ -379,6 +443,8 @@ def test_a_window_runs_from_its_first_day_to_the_midnight_after_its_last():
 
 # --- the note of a window ----------------------------------------------------------------------
 
+# The two fixed parts of a note, spelled out here a second time: a change of wording in
+# compare.note shows in these tests.
 SERIES = "ERCOT's operational series (EIA-930 sub-region NCEN) divided by the archive"
 CLOSING = "It is not known which series is right."
 
@@ -445,6 +511,8 @@ def run_of(*figures: tuple[str, str, str]) -> list[compare.Day]:
             id="three days, two below",
         ),
         pytest.param(
+            # 0.9985, 1.0315 and 1.0005 are ties at 3 decimals, each written with its even
+            # neighbour: 0.998, 1.032 and 1.000.
             [("0.998500", "1.031500", "-0.031992"), ("1.031500", "1.000500", "0.030985")],
             f"On these 2 days {SERIES} has daily means of 0.998 to 1.032, against a usual level "
             f"of 1.000 to 1.032 at the time; it is below that level on one day and above it on "
@@ -459,6 +527,8 @@ def test_the_note_quotes_the_written_figures_to_3_decimals(figures, note):
 
 # --- the flags file ------------------------------------------------------------------------------
 
+# The header of reference/load_quality_flags.csv: the five columns that compare needs
+# (compare.FLAG_COLUMNS), in the order in which that file has them.
 FLAG_HEADER = ["start_local", "end_local", "quality", "note", "source"]
 
 
@@ -552,6 +622,8 @@ def test_a_flags_file_without_a_source_column_is_refused(tmp_path):
 def test_the_merged_file_passes_the_builds_own_check(tmp_path):
     records = compare.read_flags(REFERENCE_FLAGS)
     note = 'A note with a comma, a "quote" and a semicolon; nothing else.'
+    # A made-up window in 2027, after every row of the file, so it is the last row. It takes
+    # the place of the file's own sources_disagree rows (23 of its 30 rows as shipped).
     merged = compare.merge_flags(records, [window("2027-01-01", "2027-01-03", note)])
     path = tmp_path / "load_quality_flags.csv"
     path.write_bytes(compare.flags_text(merged).encode())
@@ -568,14 +640,28 @@ def test_a_copy_with_crlf_and_a_byte_order_mark_holds_the_same_records(tmp_path)
 
 
 # --- compare: a project folder of its own --------------------------------------------------------
+# From here on the hourly series are made up (see Sources) and so is the project folder (see
+# root). Day n after START has the ratio 1 + n millionths: 1.000000 on 1 January 2026,
+# 1.000139 on 20 May (day 139) and 1.000150 on 31 May (day 150). The median of days in a row
+# is then the ratio of the middle day, or halfway between the middle two, so every usual
+# level and deviation that a test expects can be counted off by hand. Three days stand apart:
+# 1 and 2 March, which Sources sets high, and 10 February, which BASE_FLAGS blocks.
 
 START, END = date(2026, 1, 1), date(2026, 5, 31)  # 151 days, all after the step
+# Made up: with the archive at this value in every hour, EIA's value in MW is the ratio in
+# millionths.
 ARCHIVE_MW = 1_000_000.0
+# The flags file that the made-up project starts with: two hand-set windows. The first has
+# the times of the load_shed window of February 2021 in reference/load_quality_flags.csv,
+# years before the series, and blocks none of its days. The second blocks 10 February 2026,
+# and the comma in its note gives the file a quoted field.
 BASE_FLAGS = (
     b"start_local,end_local,quality,note,source\n"
     b"2021-02-15 01:00,2021-02-19 11:00,load_shed,Made up for the test.,nobody\n"
     b'2026-02-10 10:00,2026-02-10 12:00,suspect,"Made up, for the test.",nobody\n'
 )
+# How the last line of a report of `uv run dfwload compare` (without --from-table) ends when
+# something changed and a write would not be refused.
 VERDICT = "`uv run dfwload compare --write` replaces both files"
 
 
@@ -595,6 +681,10 @@ def root(tmp_path, monkeypatch) -> Path:
         "QUALITY_FLAGS_CSV": reference / "load_quality_flags.csv",
         "ARCHIVE_VS_OPERATIONAL_CSV": reference / "archive_vs_operational_daily.csv",
     }
+    # config works its paths out once, when it is imported, so each one is moved by name:
+    # moving PROJECT_ROOT alone would leave the others in the real project. These are every
+    # path that compare.py takes from config, and the folders that the tests look into.
+    # monkeypatch puts them all back when the test ends.
     for name, path in paths.items():
         monkeypatch.setattr(config, name, path)
     reference.mkdir()
@@ -622,6 +712,8 @@ class Sources:
         self.operational = ramp(START.isoformat(), END.isoformat())
         self.set_ratio("2026-03-01", "1.035000")
         self.set_ratio("2026-03-02", "1.025000")
+        # compare gets its two series from these two calls and from nowhere else. The stand-ins
+        # give the series as they are when compare asks, so a test can change them between runs.
         monkeypatch.setattr(eia, "read_operational", lambda folder=None: self.operational)
         monkeypatch.setattr(build, "build_load", self.load)
 
@@ -631,6 +723,8 @@ class Sources:
 
     def set_ratio(self, first: str, text: str, last: str | None = None) -> None:
         """EIA's values from day `first` to day `last` (or `first`) at the ratio `text`."""
+        # A whole number of MW, which a float holds exactly: over the archive's 1,000,000 MW
+        # every hourly ratio of the day, and so their mean, is exactly `text`.
         self.operational.loc[local_hours(first, last or first)] = float(Decimal(text) * 10**6)
 
     def extend(self, last: str) -> None:
@@ -648,15 +742,22 @@ class Sources:
 
 @pytest.fixture
 def sources(root, monkeypatch) -> Sources:
-    """The made-up series, and the two reference files that compare --write makes of them."""
+    """The made-up series, and the two reference files that compare --write makes of them.
+
+    reference/ then holds a table of 151 days and a flags file of three windows: the two
+    of BASE_FLAGS and the one that the rule makes, 1 and 2 March 2026.
+    """
     config.QUALITY_FLAGS_CSV.write_bytes(BASE_FLAGS)
     made = Sources(monkeypatch)
     compare.compare(write=True, log=lambda line: None)
+    # That write kept the flags file it replaced. The folder goes, so that a test starts with
+    # nothing kept; data/ itself stays, empty.
     shutil.rmtree(config.REFERENCE_PREVIOUS_DIR)
     return made
 
 
 def run(**options) -> tuple[compare.Outcome, list[str]]:
+    """compare.compare with `options`: what it found, and the lines of its report in order."""
     lines: list[str] = []
     outcome = compare.compare(log=lines.append, **options)
     return outcome, lines
@@ -667,6 +768,11 @@ def reference_files() -> dict[str, bytes]:
     return {path.name: path.read_bytes() for path in config.REFERENCE_DIR.iterdir()}
 
 
+# The first three lines of a report on the made-up series as Sources first has them: where
+# each input comes from, and where the comparison ends. They say "no files found" because
+# data/raw holds no file here: the series come from the stand-ins. What the report found
+# comes after them, from lines[3] on (from lines[2] on with --from-table, which has two
+# lines on its inputs).
 INPUT_LINES = [
     "archive: data/raw/ercot, 2026-01-01 00:00 to 2026-05-31 23:00 Central; no files found",
     "operational: data/raw/eia, 2026-01-01 00:00 to 2026-05-31 23:00 Central; no files found",
@@ -697,6 +803,8 @@ def test_a_missing_table_is_made_whole_from_data_raw(root, monkeypatch):
 
     outcome, lines = run(write=True)
     assert outcome.written
+    # The line on the write is the fourth from the end: after it come what to run next and the
+    # two lines on the inputs, said again.
     assert lines[-4] == (
         "wrote reference/archive_vs_operational_daily.csv and reference/load_quality_flags.csv "
         "(151 new days, 0 revised days, 1 window changed); the previous load_quality_flags.csv "
@@ -734,6 +842,11 @@ def test_nothing_changed_is_up_to_date_and_a_write_writes_nothing(sources):
     assert not config.REFERENCE_PREVIOUS_DIR.exists()
 
 
+# Made-up files for data/raw, and what data/raw/manifest.json says of them. A file is named
+# as the manifest names it, by its path under data/raw. The name of the ERCOT file and its
+# Last-Modified date are those of ERCOT's real file of 2026 (posted on 6 November 2026), as
+# data/raw/manifest.json records them for the copy fetched on 4 December 2026. The time at
+# which EIA's file was fetched is made up, in the form in which the downloader writes it.
 RAW_FILE = b"made up"
 ERCOT_2026 = "ercot/2026/Native_Load_2026.zip"
 ERCOT_ENTRY = {"last_modified": "Fri, 06 Nov 2026 19:50:00 GMT"}
@@ -775,6 +888,8 @@ def test_the_inputs_are_dated_from_the_manifest(sources):
     sources.extend("2026-06-05")
     sources.archive = sources.archive[sources.archive.index < central("2026-06-01 00:00")]
     _, lines = run()
+    # The folder of 2011 is before config.FIRST_YEAR and the notes folder is no half-year, so
+    # neither is dated or named. EIA's values go on to 5 June; the archive still ends with May.
     assert lines[:3] == [
         "archive: data/raw/ercot, 2026-01-01 00:00 to 2026-05-31 23:00 Central; ERCOT's files "
         "last modified 2026-11-06",
@@ -867,6 +982,7 @@ def test_a_changed_file_of_the_archive_counts_too_and_many_are_not_all_named(sou
         (config.RAW_DIR / eia_file(half)).write_bytes(b"edited!")
     sources.set_ratio("2026-05-20", "1.001000")
     _, lines = run()
+    # One line of the report names five files at most (compare._SHOWN); the rest are counted.
     assert lines[0].endswith(
         f"; ERCOT's files last modified 2026-11-06; changed on disk since it was fetched: "
         f"{ERCOT_2026}"
@@ -984,7 +1100,9 @@ def test_new_days_are_set_beside_the_last_usual_level_and_move_no_pinned_figure(
     sources.extend("2026-06-10")
     outcome, lines = run()
     assert outcome.new_days == tuple(days_from(day("2026-06-01"), day("2026-06-10")))
-    # Ten days of one month: the median of them all is the median by month too.
+    # Ten days of one month: the median of them all is the median by month too. They are days
+    # 151 to 160, so it is 1.0001555, written with the even neighbour. The last day of the
+    # table reaches back over days 90 to 150, and its usual level is the ratio of day 120.
     assert lines[3] == (
         "new days: 10 days, 2026-06-01 to 2026-06-10; their median ratio is 1.000156, against a "
         "usual level of 1.000120 on 2026-05-31, the last day of the current table (a new step in "
@@ -1007,6 +1125,7 @@ def test_the_medians_by_month_of_many_new_days_are_those_of_the_last_five_months
     _, lines = run()
     # A step in the ratio late among the new days hardly moves the median of them all, but
     # it does move that of its month. June has 30 days: 1 + 165.5 millionths, written even.
+    # Of all 212 ratios the middle two are 1.000107 and 1.000108, written even as well.
     assert lines[3] == (
         "new days: 212 days, 2026-01-01 to 2026-07-31; their median ratio is 1.000108 (by "
         "month, the last 5 of 7: 2026-03 1.000076, 2026-04 1.000104, 2026-05 1.000135, 2026-06 "
@@ -1016,7 +1135,9 @@ def test_the_medians_by_month_of_many_new_days_are_those_of_the_last_five_months
 
 def test_new_days_are_set_beside_the_last_usual_level_that_the_table_has(sources):
     # A suspect window 21 days before the end leaves the last day 60 usable days in its
-    # reach, one too few for a usual level. The day before it reaches one day further.
+    # reach, one too few for a usual level. The day before it reaches one day further: its
+    # level is the middle one of the 61 ratios of days 89 to 150 less 10 May (day 129), the
+    # ratio of day 119.
     with config.QUALITY_FLAGS_CSV.open("ab") as flags:
         flags.write(b"2026-05-10 00:00,2026-05-11 00:00,suspect,Made up as well.,nobody\n")
     assert run(from_table=True, write=True)[0].written
@@ -1052,6 +1173,7 @@ def series_over(sources: Sources, first: str, last: str) -> None:
     sources.operational = ramp(first, last)
 
 
+# How the line on the new days ends when the table has a usual level to set them against.
 NEW_STEP = " (a new step in the ratio would show here)"
 
 
@@ -1069,6 +1191,9 @@ def test_new_days_after_the_step_are_not_set_against_a_usual_level_from_before_i
     series_over(sources, "2025-09-01", "2026-05-31")
     outcome, lines = run()
     assert outcome.new_days == tuple(days_from(day("2025-12-21"), END))
+    # The 162 new ratios rise from 0.999989 to 1.000150, and the middle two are 1.000069 and
+    # 1.000070. series_over sets no day high, so the median of March is the ratio of its
+    # middle day, 1.000074, and not the 1.000076 of the tests above.
     assert lines[3] == (
         "new days: 162 days, 2025-12-21 to 2026-05-31; their median ratio is 1.000070 (by "
         "month, the last 5 of 6: 2026-01 1.000015, 2026-02 1.000044, 2026-03 1.000074, 2026-04 "
@@ -1110,7 +1235,8 @@ def test_new_days_after_the_step_are_not_set_against_a_usual_level_from_before_i
             "current table has no usual level to set it against",
         ),
         (
-            # Table and new days before the step: as for a table that ends after it.
+            # Table and new days before the step: as for a table that ends after it. The
+            # level of 20 November is the median of 21 September to 20 November.
             ("2025-09-01", "2025-11-20"),
             ("2025-09-01", "2025-12-02"),
             ", against a usual level of 0.999928 on 2025-11-20, the last day of the current "
@@ -1194,9 +1320,17 @@ def test_a_revision_that_lowers_the_ratios_shows_in_the_median_with_its_sign(sou
 
 # --- the figures that tests/test_data_integrity.py pins ------------------------------------------
 # Which days up to 1 September 2026 are flagged, and that this day itself is not far from
-# its usual level. Every day of the made-up series is before it, so here any day that
-# becomes flagged, or stops being so, moves a pinned figure.
+# its usual level. Every day of the series as Sources makes it is before it, so there any
+# day that becomes flagged, or stops being so, moves a pinned figure; the tests that need
+# later days extend the series to 30 November 2026.
+# The day is compare._PINNED_UNTIL. It lies 60 days before 31 October 2026, the last day of
+# the table as shipped, so days that come after that table are out of reach of every day up
+# to it. README.md names the pinned figures under "reference/archive_vs_operational_daily.csv".
 
+# The tests that the paragraph names and what each pins, as compare._PINNED_TESTS has them.
+# A test below holds the two texts equal and looks for the three tests under those names.
+# 2023-02-06 23:00 is the last hour of the sources_disagree window of 4 to 6 February 2023
+# in reference/load_quality_flags.csv, and 2012-2025 are the finished years of the data.
 PINNED_TESTS = (
     "test_the_flagged_days_and_windows_up_to_1_september_2026 (the flagged days and windows up "
     "to 2026-09-01), test_flagged_periods_carry_their_quality_code (the hour 2023-02-06 23:00) "
@@ -1242,6 +1376,11 @@ def pinned(
 
 
 def said_of_pinned_figures(lines: list[str]) -> list[str]:
+    """The lines of a report that name tests/test_data_integrity.py.
+
+    That is the paragraph on the pinned figures (see pinned) or, after a forced write of a
+    shorter table, the line on the tests of the table as shipped (SHIPPED_TABLE_TESTS).
+    """
     return [line for line in lines if "tests/test_data_integrity.py" in line]
 
 
@@ -1289,6 +1428,8 @@ def test_a_revision_and_its_knock_on_on_old_days_move_no_pinned_figure(sources):
             "1 day up to 2026-09-01 would change between flagged and not flagged (2026-02-20)",
         ),
         (
+            # 1 March (day 59) set back to its place in the rising series, 1.000059: 2 March
+            # alone, at 2.5 percent, is no window.
             ("2026-03-01", "1.000059"),
             "2 days up to 2026-09-01 would change between flagged and not flagged (2026-03-01 "
             "to 2026-03-02)",
@@ -1408,6 +1549,7 @@ def test_another_hand_set_window_changes_eligibility_and_the_levels_around_it(so
         "those behind the table, or the eligible column of the table was edited by hand"
     ) in lines
     knock_on = outcome.knock_on
+    # The days whose usual level moves lie within 60 days of 20 March, either way.
     assert knock_on and day("2026-01-19") <= knock_on[0] and knock_on[-1] <= day("2026-05-19")
     assert (
         f"knock-on: {len(knock_on)} days from {knock_on[0]} to {knock_on[-1]} with the same "
@@ -1494,6 +1636,8 @@ def test_a_window_that_a_shorter_table_loses_is_placed_by_the_new_end(sources, l
 
 def test_hours_with_a_value_of_0_or_below_are_set_aside_and_listed(sources):
     sources.operational.loc[central("2026-05-20 03:00")] = 0.0
+    # A value of the real archive, decimals and all: North Central in the hour that starts at
+    # 10:00 Central on 20 March 2025 (north_central in data/processed/load_hourly.parquet).
     sources.archive.loc[central("2026-05-20 03:00")] = 13_020.890249  # as the archive gives it
     sources.archive.loc[central("2026-05-21 04:00")] = -1.0
     sources.operational.loc[central("2026-05-22 05:00")] = np.nan  # simply not paired
@@ -1558,6 +1702,11 @@ def test_a_last_day_that_the_table_has_with_more_of_its_hours_is_warned_of(sourc
 
 # --- a table that would lose days ----------------------------------------------------------------
 
+# Parts of the last line of such a report, of the refusal and of a forced write, as compare
+# words them. What to fetch is compare._FETCH. The span and the three tests in the last text
+# are compare._SHIPPED and compare._WHOLE_TABLE_TESTS: 27 May 2019 and 31 October 2026 are the
+# first and the last day of reference/archive_vs_operational_daily.csv as it comes with the
+# project, the span that tests/test_data_integrity.py restates as SHIPPED.
 REFUSES = "`uv run dfwload compare --write` refuses to drop days of the current table"
 ANYWAY = "`uv run dfwload compare --write --force` writes the shorter table anyway"
 FETCH_ARCHIVE = "every year with `uv run dfwload download` (without --years)"
@@ -1660,6 +1809,9 @@ def test_a_forced_write_that_loses_no_day_names_no_test_of_the_shipped_table(sou
 
 
 def test_a_write_that_loses_no_day_says_what_moves_in_its_report_and_not_again(sources):
+    # 20 February becomes a window of its own. The paragraph on the pinned figures is in the
+    # report, before the write; a write that loses no day does not say it again, with --force
+    # or without.
     sources.set_ratio("2026-02-20", "1.040000")
     outcome, lines = run(write=True, force=True)
     assert outcome.written
@@ -1959,7 +2111,11 @@ def test_a_sources_disagree_row_changed_by_hand_is_reported_and_put_back(
 
 
 # --- compare --write: both files or neither, and the pair they replaced --------------------------
+# The steps of a write that these tests stop one by one are numbered in the docstring of
+# compare._write. README.md says what a stopped write leaves, under "Interrupting a command".
 
+# The names of the two reference files. Tests further up use them as well: a name set outside
+# any function is looked up when the test runs, so it may be set below the test.
 TABLE, FLAGS = "archive_vs_operational_daily.csv", "load_quality_flags.csv"
 # How compare reports the second write of a_second_write_waiting, up to what it says of
 # the pair that the write replaced.
@@ -2008,6 +2164,11 @@ def a_second_write_waiting(sources: Sources) -> tuple[dict[str, bytes], dict[str
 
 
 def access_denied() -> PermissionError:
+    """The error that stands in for a refusal by the system, as of a file held open elsewhere.
+
+    Its words are those of Windows for its error 5, and the messages quote them in
+    brackets. It is made here, so the tests expect the same words on every system.
+    """
     return PermissionError(errno.EACCES, "Access is denied")
 
 
@@ -2047,6 +2208,8 @@ def marked_read_only(path: Path) -> Iterator[None]:
     """`path` with the read-only setting, as the Properties box of Windows sets it."""
     path.chmod(stat.S_IREAD)
     try:
+        # Where the setting does not stop this user (the root user on Linux, for one), the
+        # test has nothing to show.
         if os.access(path, os.W_OK):
             pytest.skip("this user can write to a file marked read-only")
         yield
@@ -2190,6 +2353,8 @@ def test_new_rows_that_the_build_would_refuse_are_not_written(sources, monkeypat
     monkeypatch.setattr(compare, "disagree_rows", ending_on_no_day_of_the_calendar)
     message, _ = refused(write=True)
     # The new flags file is read back through the build's own check before anything moves.
+    # It holds the header, the two hand-set rows and three windows: the last of them, the
+    # window of 20 May, is on line 6, and the stand-in gave it an end on 30 February.
     assert message == (
         "the new flags file does not pass the build's check (load_quality_flags.csv.partial: "
         "line 6: times must look like 2021-02-15 01:00, not '2026-02-30 00:00'); reference/ is "
@@ -2463,6 +2628,8 @@ def test_ctrl_c_once_the_new_files_are_in_still_keeps_the_pair_they_replaced(
 def test_ctrl_c_between_the_moves_and_step_4_still_keeps_the_pair_they_replaced(
     sources, monkeypatch, arrives
 ):
+    # Step 4 of compare._write is the one in which the copies of the pair that was replaced
+    # take their names in data/reference_previous/.
     # The new files are in, and their copies have not taken their names yet. Python raises a
     # Ctrl+C that came during a call as that call returns, and one that is waiting at the
     # next call it gets to. Here that is the call that moves the files in, and then the first
@@ -2543,6 +2710,7 @@ def test_ctrl_c_at_any_look_at_a_file_leaves_whole_pairs_in_both_folders(
     reference, previous = reference_files(), previous_files()
 
     def as_they_were() -> None:
+        """Put both folders back as they were before the write, with no data/ if there was none."""
         shutil.rmtree(config.REFERENCE_DIR)
         shutil.rmtree(config.DATA_DIR, ignore_errors=True)
         for folder, files in (
@@ -2554,6 +2722,7 @@ def test_ctrl_c_at_any_look_at_a_file_leaves_whole_pairs_in_both_folders(
                 (folder / name).write_bytes(content)
 
     def folders() -> tuple[dict[str, bytes], dict[str, bytes], bool]:
+        """reference/ and data/reference_previous/ as they are now, and whether data/ is there."""
         return reference_files(), previous_files(), config.DATA_DIR.exists()
 
     # What compare asks of _write is noted, so that the same write can be asked for again
@@ -2577,6 +2746,8 @@ def test_ctrl_c_at_any_look_at_a_file_leaves_whole_pairs_in_both_folders(
     write(texts, **how)
     looks.on = False
     in_all = looks.count
+    # The write looks at data/reference_previous/ and at every folder above it, so how many
+    # looks there are depends on where pytest makes the temporary folder: no exact count.
     assert folders() == written and in_all >= 10  # the folders, and each file five times
     as_they_were()
     for at in range(1, in_all + 1):
@@ -2766,6 +2937,11 @@ def edit_line_5(text: str, field: int, value: str) -> str:
     return "\n".join(lines)
 
 
+# Each case: which field of line 5 is replaced (counted from 0, in the order of the header),
+# what is put there, and what compare then says. The examples in the messages are compare's
+# own: 2019-05-27 and 0.995285 are the day and the ratio of the first row of the table as
+# shipped, 0.997256 is the usual level of 13 of its days between 4 July and 1 September
+# 2026, and -0.012345 is made up (no row of the table holds it).
 @pytest.mark.parametrize(
     ("field", "value", "message"),
     [
@@ -2964,6 +3140,8 @@ def test_a_first_line_that_is_the_whole_file_is_quoted_by_its_start_only(sources
 
 
 def test_a_first_line_of_80_characters_is_quoted_whole(sources):
+    # 80 is compare._QUOTED: a first line of that length is quoted whole, a longer one by
+    # its first 80 characters.
     table = config.ARCHIVE_VS_OPERATIONAL_CSV
     first = compare.TABLE_HEADER.ljust(80, "x")
     table.write_bytes(table.read_bytes().replace(compare.TABLE_HEADER.encode(), first.encode()))
@@ -3051,6 +3229,8 @@ NO_CAUSE_IN_REACH = (
 def test_a_usual_level_edited_by_hand_is_shown_by_its_line_and_given_no_cause(sources):
     # 17 April is line 108 of the file. No input and no window differs, so no day in its
     # reach changed, and the report must not say that its usual level follows from one.
+    # It is day 106 of the series, and the header is line 1. Its usual level as the rule made
+    # it, 1.000100, is the middle one of the 105 ratios of days 46 to 150, two of them high.
     number, made, found = edit_row_of("2026-04-17", 4, "1.000000")
     assert number == 108 and made == "2026-04-17,24,1.000106,1,1.000100,0.000006,0"
     assert found == "2026-04-17,24,1.000106,1,1.000000,0.000006,0"
@@ -3185,6 +3365,10 @@ def test_causes_of_two_kinds_in_the_other_date_order_are_each_found_too(sources)
     sources.set_ratio("2026-04-20", "0.999000")
     outcome, lines = run()
     assert outcome.new_days and outcome.revised_days == (day("2026-04-20"),)
+    # Every day from 1 February to 10 May, 99 days, but 20 April itself, which is revised. The
+    # new days of January are in reach of the days up to 1 April. 20 April drops below every
+    # other ratio; it was already below the usual level of the days from 11 May on, so their
+    # level stays where it was.
     assert on_usual_levels(lines) == [KNOCK_ON.format(days="98 days from 2026-02-01 to 2026-05-10")]
 
 
@@ -3221,7 +3405,7 @@ def test_an_eligible_column_edited_by_hand_cannot_be_told_from_a_window_that_cha
     [
         (b"day,ratio\n2026-01-01,1.000000\n", "line 1: the header must be "),
         (b"day,paired_hours,ratio,eligible,usual,deviation,flagged\n", "the table has no days"),
-        (b"\xff\xfe", "not UTF-8 text"),
+        (b"\xff\xfe", "not UTF-8 text"),  # codecs.BOM_UTF16_LE: how a UTF-16 file can start
     ],
 )
 def test_a_table_without_rows_or_header_is_refused(sources, content, message):
@@ -3330,6 +3514,9 @@ def test_a_flags_file_that_is_not_utf_8_is_refused_with_the_byte_that_is_not(roo
 
 
 # --- the command line ----------------------------------------------------------------------------
+# cli.main returns the exit code of the command: 0 done, 1 a problem it reported, 130
+# interrupted with Ctrl+C. A command line that it cannot read ends in SystemExit with code 2.
+# README.md gives the four codes under "When a site says no".
 
 
 def test_compare_is_a_command_of_its_own(monkeypatch):
@@ -3452,10 +3639,24 @@ def test_ctrl_c_during_a_comparison_says_what_was_written(monkeypatch, capsys, a
 
 
 # --- the two reference files, remade from the table's own columns --------------------------------
+# These three read reference/archive_vs_operational_daily.csv and
+# reference/load_quality_flags.csv as they stand in the project, and write nothing there.
+# They hold the pair to the rule: the eligible, usual, deviation and flagged columns of the
+# table and the sources_disagree rows of the flags file are what the rule makes of the
+# table's own paired_hours and ratio columns and of the suspect and load_shed windows.
+# Whether those two columns are what the files in data/raw give is not tested here:
+# test_the_ratio_column_is_what_the_files_in_data_raw_give in tests/test_data_integrity.py
+# does that, once EIA's files are there. If one of the three fails,
+# `uv run dfwload compare --from-table` says what differs and writes nothing; README.md,
+# "reference/archive_vs_operational_daily.csv", says how the table is made again.
 
 
 def reference_rows() -> list[compare.Day]:
-    """The rule applied to the paired_hours and ratio columns of the reference table."""
+    """The rule applied to the paired_hours and ratio columns of the reference table.
+
+    The suspect and load_shed windows of the reference flags file block their days, as
+    they do in `compare --from-table`.
+    """
     _, written = compare.read_table(REFERENCE_TABLE)
     return compare.rule_rows(
         [row.day for row in written],
@@ -3494,4 +3695,5 @@ def test_the_reference_files_are_up_to_date_with_their_own_table(root, capsys):
     assert capsys.readouterr().out.endswith("\nnothing to change; nothing was written\n")
     assert config.ARCHIVE_VS_OPERATIONAL_CSV.read_bytes() == REFERENCE_TABLE.read_bytes()
     assert config.QUALITY_FLAGS_CSV.read_bytes() == REFERENCE_FLAGS.read_bytes()
+    # Nothing was written, so no pair was kept and no data/ was made for one.
     assert not config.DATA_DIR.exists()
