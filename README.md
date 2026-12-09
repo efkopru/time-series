@@ -22,12 +22,25 @@ What you get:
 - a rolling-origin backtest harness, error measures and two naive baselines (`dfwload.backtest`,
   `dfwload.metrics`, `dfwload.baselines`);
 - `notebooks/01_starter.ipynb`: a tour of the data, the baselines scored day-ahead, and staged
-  exercises.
+  exercises;
+- an interactive map of Texas counties by electricity weather zone, with the four counties, their
+  ERA5 weather cells and the airport weather stations: https://efkopru.github.io/time-series/
+  (`docs/index.html`: one self-contained page, made once from the public sources it lists, that
+  works offline).
 
 ## Getting started
 
-These commands are for PowerShell on Windows and need `uv`. It uses Python 3.12 (pinned in
-`.python-version`) and installs the exact package versions in `uv.lock` into `.venv`.
+These commands are for PowerShell on Windows and need git and `uv` (https://docs.astral.sh/uv/).
+`uv` uses Python 3.12 (pinned in `.python-version`) and installs the exact package versions in
+`uv.lock` into `.venv`.
+
+```powershell
+git clone https://github.com/efkopru/time-series.git
+```
+
+```powershell
+cd time-series
+```
 
 ```powershell
 uv sync
@@ -62,7 +75,8 @@ well under a minute.
 
 Before you run `download`, read ERCOT's Terms of Use (https://www.ercot.com/help/terms; a summary is
 under "Sources, licences and attribution" below): they state that using the site constitutes
-acceptance of them.
+acceptance of them. The download also uses Open-Meteo's free API, which is for non-commercial use
+only (https://open-meteo.com/en/terms); the MIT licence of this code does not change that.
 
 ```powershell
 uv run dfwload download
@@ -269,6 +283,10 @@ data/reference_previous/
                   the two reference files as they were before the last `compare --write`
 reference/        load_quality_flags.csv, archive_vs_operational_daily.csv, events.csv
 notebooks/        01_starter.ipynb
+docs/             index.html, the interactive map at https://efkopru.github.io/time-series/: a
+                  static page made on 7 December 2026 from the public files it lists, by a
+                  one-off script that is not in this repository (nothing here rebuilds it); and
+                  .nojekyll, which tells GitHub Pages to serve the folder as it is
 src/dfwload/      the package: config, download, ercot, eia, weather, population, build,
                   compare, backtest, metrics, baselines, cli
 tests/            unit tests, checks of the reference tables, and data checks that run once
@@ -685,6 +703,15 @@ is uncertain by that much, so a difference of less than about half a percentage 
 between two models means little.
 
 ## Sources, licences and attribution
+
+The code, tests and documents in this repository are under the MIT licence (`LICENSE`), and so is
+the project's own text in `reference/`: the notes, and the event table, which names its sources.
+That licence covers none of the data. The files the downloader fetches, the tables made from them,
+and the figures in `reference/` taken from ERCOT's archive and EIA's files keep their sources'
+terms, set out below; so does the data the map in `docs/` draws, whose sources the map lists.
+Open-Meteo's free API, which the downloader uses, is for non-commercial use only, whatever this
+code's licence. This project is not affiliated with or endorsed by ERCOT or any other data
+provider; their names are used only to say where the data comes from.
 
 **ERCOT.** The load data is ERCOT's hourly load archive
 (https://www.ercot.com/gridinfo/load/load_hist). The Terms of Use are at
