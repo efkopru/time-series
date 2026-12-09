@@ -1,7 +1,7 @@
 [project]
 name = "dfwload"
 version = "0.1.0"
-description = "Practice project: forecasting hourly electricity demand for the Dallas-Fort Worth area (ERCOT North Central weather zone)"
+description = "Practice project: hourly electricity load forecasting for ERCOT's North Central weather zone, around Dallas-Fort Worth"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
