@@ -80,53 +80,22 @@ skipped. `uv run jupyter lab` opens JupyterLab: start with `notebooks/01_starter
 
 ## Sources, licences and attribution
 
-The code, tests and documents in this repository are under the MIT licence (`LICENSE`), and so is
-the project's own text in `reference/`: the notes, and the event table, which names its sources.
-That licence covers none of the data. The files the downloader fetches, the tables made from them,
-and the figures in `reference/` taken from ERCOT's archive and EIA's files keep their sources'
-terms, set out below; so does the data the map in `docs/` draws, whose sources the map lists.
-Open-Meteo's free API, which the downloader uses, is for non-commercial use only, whatever this
-code's licence. This project is not affiliated with or endorsed by ERCOT or any other data
-provider; their names are used only to say where the data comes from.
+The code, tests, documents and the project's own text in `reference/` are under the MIT licence
+(`LICENSE`); that licence covers none of the data. Open-Meteo's free API, which the downloader
+uses, is for non-commercial use only (https://open-meteo.com/en/terms). This project is not
+affiliated with or endorsed by ERCOT or any other data provider; their names are used only to say
+where the data comes from.
 
-**ERCOT.** The load data is ERCOT's hourly load archive
-(https://www.ercot.com/gridinfo/load/load_hist). The Terms of Use are at
-https://www.ercot.com/help/terms; read on 4 December 2026, they were marked "Last updated:
-07/20/2023". [DETAILS.md](DETAILS.md#sources-licences-and-attribution) has a summary of them for
-orientation, not legal advice: only the terms themselves count, so read them yourself before running
-the downloader. Each row of the event table and of the flags file names its own source: ERCOT's
-reports, workbooks, news releases and peak-demand records pages, Oncor's storm articles, NASA's
-eclipse page, ERCOT's archive files or the comparison with EIA's data.
+- **ERCOT.** Hourly load archive, under ERCOT's Terms of Use (https://www.ercot.com/help/terms):
+  read them yourself before running the downloader.
+- **Open-Meteo.** ERA5 weather, licensed CC BY 4.0 (https://open-meteo.com/en/licence): wherever
+  you show it, credit it as "Weather data by Open-Meteo.com" and say what was changed.
+- **U.S. Census Bureau.** County population estimates: cite the U.S. Census Bureau as the source.
+- **U.S. Energy Information Administration.** EIA-930 hourly demand for sub-region NCEN, public
+  domain (https://www.eia.gov/about/copyrights_reuse.php); EIA asks for an acknowledgment with a
+  date, such as "Source: U.S. Energy Information Administration (Dec 2026)".
 
-**Open-Meteo.** The weather comes from Open-Meteo's historical weather API, with the ERA5 reanalysis
-pinned. Open-Meteo's licence page (https://open-meteo.com/en/licence) offers the data under the
-CC BY 4.0 licence (https://creativecommons.org/licenses/by/4.0/). Wherever you show it, credit it as
-"Weather data by Open-Meteo.com", linked to https://open-meteo.com/, with a link to the CC BY 4.0
-licence, and say what was changed: in `dataset_hourly.parquet` the weather columns without a county
-in their name are population-weighted averages of the four county series, and precipitation and
-radiation are moved to the start of the hour. The free API is for non-commercial use only
-(https://open-meteo.com/en/terms; private, non-profit, personal, public-research and educational
-uses count as non-commercial), with limits per IP address on calls per minute, hour and day that a
-full download stays within. For research, Open-Meteo suggests citing: Zippenfenig, P. (2023).
-Open-Meteo.com Weather API [Computer software]. Zenodo. DOI 10.5281/ZENODO.7970649. Its
-documentation (https://open-meteo.com/en/docs/historical-weather-api, section "Citation &
-Acknowledgement") also encourages researchers to cite its sources; for ERA5, the reanalysis produced
-by ECMWF for the Copernicus Climate Change Service: Hersbach, H., et al. (2023). ERA5 hourly data on
-single levels from 1940 to present [Data set]. ECMWF. https://doi.org/10.24381/cds.adbb2d47.
-
-**U.S. Census Bureau.** County population estimates: the 2010-2020 intercensal estimates for
-Texas and the Vintage 2025 county estimates (the two URLs are in `src/dfwload/config.py`). Cite
-the U.S. Census Bureau as the source.
-
-**U.S. Energy Information Administration.** The operational series behind
-`reference/archive_vs_operational_daily.csv` is EIA-930 hourly demand for sub-region NCEN,
-available from 27 May 2019. EIA data is public domain; EIA asks for an acknowledgment with a
-date, such as "Source: U.S. Energy Information Administration (Dec 2026)"
-(https://www.eia.gov/about/copyrights_reuse.php). `uv run dfwload download --only eia` fetches it
-from EIA's bulk files of six months each, which need no account or key
-(https://www.eia.gov/electricity/gridmonitor/sixMonthFiles/), and prints that acknowledgment with
-the month of the download. Each file holds the sub-regions of every balancing authority that has
-them; only ERCOT's NCEN is used.
+[DETAILS.md](DETAILS.md#sources-licences-and-attribution) has the full text.
 
 ## More detail
 
