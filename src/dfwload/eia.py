@@ -56,7 +56,7 @@ AM.
 
 Background: config.py has the addresses, the codes of ERCOT and of North Central,
 the first year and the limits (the names that start with EIA_) and, under "data
-quality", the rule that uses this series. README.md: "Extending the comparison with
+quality", the rule that uses this series. DETAILS.md: "Extending the comparison with
 EIA's data", "The rule behind `sources_disagree`" and, for EIA's terms of reuse,
 "Sources, licences and attribution". tests/test_eia.py tests this module on
 synthetic files written the way EIA writes them; tests/test_download_eia.py tests

@@ -9,7 +9,7 @@ looks at one thing outside it, the environment variable DFWLOAD_ROOT (see
 PROJECT_ROOT). No command runs this file: `uv run dfwload download`, `build` and
 `compare` all work with the values set here.
 
-README.md has the background: "What is where" for the folders and the tables,
+DETAILS.md has the background: "What is where" for the folders and the tables,
 "Time" for the time zone, "Data quality" for the quality codes and the rule
 behind sources_disagree, "When a site says no" for the User-Agent and the
 pauses, and "Sources, licences and attribution" for the sources and their terms.
@@ -46,7 +46,7 @@ RAW_EIA_DIR = RAW_DIR / "eia"  # only `uv run dfwload download --only eia` fills
 # Where `uv run dfwload compare --write` keeps the two reference files it replaced.
 REFERENCE_PREVIOUS_DIR = DATA_DIR / "reference_previous"
 
-# The four tables that `uv run dfwload build` writes (build.py). README.md, "What
+# The four tables that `uv run dfwload build` writes (build.py). DETAILS.md, "What
 # is where", gives the columns of each, their units and what their times mean.
 LOAD_PARQUET = PROCESSED_DIR / "load_hourly.parquet"
 WEATHER_PARQUET = PROCESSED_DIR / "weather_hourly.parquet"
@@ -78,7 +78,7 @@ ARCHIVE_VS_OPERATIONAL_CSV = REFERENCE_DIR / "archive_vs_operational_daily.csv"
 # UTC in winter and 5 in summer (daylight saving). ERCOT labels its hours in it.
 # Here it gives ts_local, the local days of the comparison and of the backtest's
 # folds, and the clock that the windows of the reference files are written in.
-# Hours are stored, sorted and counted in UTC (ts_utc); see README.md, "Time".
+# Hours are stored, sorted and counted in UTC (ts_utc); see DETAILS.md, "Time".
 LOCAL_TZ = "America/Chicago"
 
 # ERCOT's files go back to 2002, but before 2012 the split of the system total
@@ -94,7 +94,7 @@ LOCAL_TZ = "America/Chicago"
 # is north_central / ercot, in percent, and a change at an hour is its share
 # minus that of the hour before, with the hours read off ts_local. The counts for
 # 2002 to 2011 cannot be made from data/raw: the downloader fetches no year
-# before FIRST_YEAR, and the build ignores the folder of one (README.md, "Things
+# before FIRST_YEAR, and the build ignores the folder of one (DETAILS.md, "Things
 # that bite", under "Why 2012").
 FIRST_YEAR = 2012
 
@@ -219,7 +219,7 @@ OPEN_METEO_MODEL = "era5"
 # --- sources -----------------------------------------------------------------
 # None of them needs an account or a key. For every file that a download stores,
 # data/raw/manifest.json records the address it came from, when it was fetched
-# (UTC), its size and its SHA-256 hash. README.md, "What a full download
+# (UTC), its size and its SHA-256 hash. DETAILS.md, "What a full download
 # fetches", lists what a full download asked for on 4 December 2026.
 #
 # The page that lists ERCOT's yearly "Native Load" files. The address of a file
@@ -265,7 +265,7 @@ EIA_FIRST_YEAR = 2019
 
 # Where the sources say on what terms their data may be used. The downloader names
 # these pages before its first request to each site (the Census Bureau has none).
-# It never fetches them. README.md, "Sources, licences and attribution", says
+# It never fetches them. DETAILS.md, "Sources, licences and attribution", says
 # what each asks for.
 ERCOT_TERMS_URL = "https://www.ercot.com/help/terms"
 OPEN_METEO_LICENCE_URL = "https://open-meteo.com/en/licence"
@@ -273,7 +273,7 @@ OPEN_METEO_TERMS_URL = "https://open-meteo.com/en/terms"
 EIA_TERMS_URL = "https://www.eia.gov/about/copyrights_reuse.php"
 
 # --- being a polite client ---------------------------------------------------
-# README.md, "When a site says no", says how the downloader behaves.
+# DETAILS.md, "When a site says no", says how the downloader behaves.
 #
 # The User-Agent header of every request, so that a site can see what is asking.
 # The 0.1 is written here by hand; it is not read from the package's version.
@@ -437,7 +437,7 @@ QUALITY_OK = "ok"
 QUALITY_MISSING = "missing"
 QUALITY_SUSPECT = "suspect"
 # The three codes that a row of the flags file may carry; the build refuses any
-# other. This is also what the examples in README.md give to score() and skill()
+# other. This is also what the examples in DETAILS.md give to score() and skill()
 # as exclude_quality.
 QUALITY_FLAGGED: tuple[str, ...] = ("load_shed", QUALITY_SUSPECT, "sources_disagree")
 

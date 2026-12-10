@@ -2,7 +2,7 @@
 
 What is pinned: dfwload.metrics, that is the plain measures (mae, rmse, mape, bias,
 pinball_loss, coverage, mean_width) and the two functions that read a table of backtest
-results, score() and skill(). README.md describes score() and skill() under "The backtest
+results, score() and skill(). DETAILS.md describes score() and skill() under "The backtest
 harness" and "Using the codes".
 
 Every table here is made up. All but those of the last test, which runs the harness on

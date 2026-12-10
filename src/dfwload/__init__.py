@@ -1,6 +1,6 @@
 """dfwload: data pipeline and backtesting harness for a DFW electricity demand practice project.
 
-The modules of the pipeline. Its three steps are the commands of cli.py, and README.md
+The modules of the pipeline. Its three steps are the commands of cli.py, and DETAILS.md
 is the guide to all of it:
 
     config        the paths, addresses and settings that the other modules import

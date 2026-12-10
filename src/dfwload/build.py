@@ -158,7 +158,7 @@ What does change the files:
 - another version of pandas or pyarrow: each parquet file names the versions
   that wrote it, so its bytes differ even where every value is the same.
 
-Background: README.md, "What is where" (each table, with its row counts as
+Background: DETAILS.md, "What is where" (each table, with its row counts as
 built on 4 December 2026), "Time", "Data quality" and "Interrupting a command"
 (what a build that is stopped leaves behind). tests/test_build.py tests this
 module on small hand-made inputs; tests/test_data_integrity.py checks the four
@@ -806,7 +806,7 @@ def _yearly_files(root: Path, what: str, first_year: int = 0) -> dict[int, Path]
     in a message. The file is taken whatever its name: ERCOT's names change
     from year to year, and the downloader keeps each as served. A folder with
     two files is refused, because nothing here could say which is the year's: a
-    download that was stopped while it replaced a file can leave both (README,
+    download that was stopped while it replaced a file can leave both (DETAILS.md,
     "Interrupting a command"). An empty folder counts as a year that is not
     there. The result maps each year to its file, the years in rising order.
     """

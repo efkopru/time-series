@@ -14,7 +14,7 @@ What is pinned:
     dfwload.cli        in one test: that `dfwload download` prints a refusal
                        without the control characters a server put in it
 
-The README gives the background under "What a full download fetches",
+DETAILS.md gives the background under "What a full download fetches",
 "Refreshing", "When a site says no" and "data/processed/weather_hourly.parquet".
 
 Nothing in data/ is read or written: what a test downloads goes to a temporary
@@ -301,7 +301,7 @@ def test_the_request_url_is_the_one_that_was_tried_by_hand():
     # The coordinates are the 2020 Census centres of population in config.COUNTIES (Dallas,
     # Tarrant, Collin, Denton, in that order) and the variables are the keys of
     # config.WEATHER_VARIABLES. 28 November 2026 is where ERA5 ended on 4 December 2026
-    # (README, "Things that bite"); for a finished year such as 2023 it changes nothing.
+    # (DETAILS.md, "Things that bite"); for a finished year such as 2023 it changes nothing.
     # A download records the address it used: after the download of 4 December 2026 this
     # one is the "url" of openmeteo/2023/era5.json in data/raw/manifest.json.
     assert download.weather_url(2023, date(2026, 11, 28)) == (
@@ -330,7 +330,7 @@ def test_the_newest_year_is_asked_for_only_up_to_the_end_of_era5():
 # value from it: data_end_time, in seconds since 1 January 1970 00:00 UTC, the first hour
 # that ERA5 does NOT have yet (download._era5_end). 1795910400 = 20786 * 86400 seconds is
 # 29 November 2026 00:00 UTC, so the last day with data is 28 November 2026, as it was on
-# 4 December 2026 (README, "Things that bite"). The file of that day held these two keys
+# 4 December 2026 (DETAILS.md, "Things that bite"). The file of that day held these two keys
 # with these values, and others that are left out here.
 META = b'{"data_end_time":1795910400,"temporal_resolution_seconds":3600}'  # 2026-11-29T00:00Z
 # One hour before that end, as a day: what download_weather makes of META.

@@ -13,7 +13,7 @@ each hour, UTC) and load_mw (MW) are the defaults below. The model keeps nothing
 calls, reads no clock and draws no random number, so the same two frames always give the
 same forecast.
 
-README.md, "The backtest harness", has the lines that score it on the dataset, and
+DETAILS.md, "The backtest harness", has the lines that score it on the dataset, and
 "Yardsticks" what the daily and the weekly season score there. tests/test_baselines.py
 pins its behaviour on made-up series.
 """

@@ -65,7 +65,7 @@ the table's usual column.
 
 Background: config.py has the rule itself and why its numbers are what they are
 (under "data quality"), and says at ARCHIVE_VS_OPERATIONAL_CSV which of EIA's
-files the table as shipped was made from. In README.md, "The rule behind
+files the table as shipped was made from. In DETAILS.md, "The rule behind
 `sources_disagree`" gives the rule and its limits, "Extending the comparison
 with EIA's data" this command and how to read its report,
 "reference/archive_vs_operational_daily.csv" the table and the tests that pin
@@ -105,7 +105,7 @@ import pandas as pd
 
 from dfwload import build, config, download, eia
 
-# Line 1 of the daily table. README.md describes the seven columns under
+# Line 1 of the daily table. DETAILS.md describes the seven columns under
 # "reference/archive_vs_operational_daily.csv". Day.line and Written.line write the fields of
 # a row in this order, and read_table refuses a file whose first line is anything else.
 TABLE_HEADER = "day,paired_hours,ratio,eligible,usual,deviation,flagged"
@@ -169,7 +169,7 @@ _PINNED_TESTS = (
 # a table that does not cover it (only --write --force writes one) fails them until it is
 # whole again: the first of the three whatever is missing, the others when a day they read is.
 # The two days are EIA's first North Central value and the end of the archive file that
-# ERCOT posted on 6 November 2026 (config, under "data quality"; README.md, "The archive
+# ERCOT posted on 6 November 2026 (config, under "data quality"; DETAILS.md, "The archive
 # arrives late" under "Things that bite"). tests/test_data_integrity.py holds the same two
 # days as SHIPPED.
 _SHIPPED = (date(2019, 5, 27), date(2026, 10, 31))

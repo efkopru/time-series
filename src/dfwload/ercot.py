@@ -35,7 +35,7 @@ The formats, as in the files fetched on 4 December 2026:
 The zone headers change with the labels, in 2017: config.ERCOT_COLUMN_ALIASES
 lists both spellings.
 
-In README.md: "Time" (how the hours are labelled and placed), "Things that
+In DETAILS.md: "Time" (how the hours are labelled and placed), "Things that
 bite" ("Native Load" has no published definition, so that the values are
 hourly averages in MW is inferred; why 2012; the archive arrives late) and
 "data/processed/load_hourly.parquet".

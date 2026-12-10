@@ -26,7 +26,7 @@ Build such features inside the model, from `history`.
 This module reads and writes no file, and no command runs it: `backtest` is called
 from a notebook or a script with a table that is already in memory. For this project
 that is data/processed/dataset_hourly.parquet, which `uv run dfwload build` makes
-(README.md, "What is where", lists its columns). The harness cuts and counts on
+(DETAILS.md, "What is where", lists its columns). The harness cuts and counts on
 instants in UTC, and an hour is named by its START. Lead times, histories and
 horizons are counted in elapsed hours; the local calendar comes in where
 `operating_day_folds` cuts the test windows at local midnights.
@@ -39,7 +39,7 @@ same object is backtested again. The harness sets no random seed: a model that
 draws random numbers gives the same results twice only if it fixes a seed of its
 own.
 
-README.md, "The backtest harness", describes the calls and the result table and has
+DETAILS.md, "The backtest harness", describes the calls and the result table and has
 a run to try; "Yardsticks" gives figures measured with this harness.
 tests/test_backtest.py pins the behaviour on made-up data.
 """

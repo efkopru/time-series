@@ -4,7 +4,7 @@ In every frame built here load_mw is simply the row number. Wherever a value tur
 it says which hour it came from, so a leak would show as a plain number.
 
 What is pinned: dfwload.backtest, that is Fold, operating_day_folds(), backtest() and
-quantile_level(). README.md describes the harness under "The backtest harness". The
+quantile_level(). DETAILS.md describes the harness under "The backtest harness". The
 pieces of messages that the tests look for are written in src/dfwload/backtest.py.
 
 The made-up data (make_data) is 16 days of hourly rows from 1 March 2025 00:00 UTC, rows

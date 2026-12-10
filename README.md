@@ -102,5 +102,4 @@ where the data comes from.
 [DETAILS.md](DETAILS.md) keeps the complete write-up: getting and refreshing the data, what is
 where (every table and its columns), time, data quality and the rule behind `sources_disagree`,
 things that bite, the backtest harness, all the yardsticks, ERCOT's terms in short, and known
-limits. Where the code, the tests, the notebook or the event table refer to the README, the text
-they mean is in DETAILS.md.
+limits.
