@@ -104,7 +104,7 @@ EIA's by half-year of Central time. The only clock read is this computer's, in
 UTC: for the current year (cli.py), for the month in EIA's acknowledgment and
 for fetched_at_utc.
 
-In README.md: "Getting and refreshing the data" (with "What a full download
+In DETAILS.md: "Getting and refreshing the data" (with "What a full download
 fetches", "Refreshing", "Extending the comparison with EIA's data", "When a site
 says no" and "Interrupting a command"), "What is where", and "Sources, licences
 and attribution" for the terms of each source.
@@ -239,7 +239,7 @@ class Client:
         given), counted as it is kept: as sent with keep_gzip, and without it
         after the compression is undone.
 
-        `pause` is in seconds; config has one for each site (README, "When a
+        `pause` is in seconds; config has one for each site (DETAILS.md, "When a
         site says no"). The Fetched that comes back names `url` as it was
         asked for, which is what the manifest records.
         """

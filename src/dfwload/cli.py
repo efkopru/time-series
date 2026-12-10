@@ -33,7 +33,7 @@ The one thing it takes from outside the command line is the clock: the current
 year, in UTC, is the last year of a download without --years, and the latest
 that --years accepts.
 
-README.md describes the commands under "Getting and refreshing the data", the
+DETAILS.md describes the commands under "Getting and refreshing the data", the
 exit codes under "When a site says no", and what an interrupted command leaves
 behind under "Interrupting a command". The tests call `main` as a function:
 tests/test_build.py for download and build, tests/test_weather.py for download,
@@ -63,7 +63,7 @@ _EXPECTED_ERRORS = (
     compare.CompareError,
 )
 # What Ctrl+C leaves behind, and so what to do next, depends on the command.
-# README.md, "Interrupting a command", quotes these lines word for word and says
+# DETAILS.md, "Interrupting a command", quotes these lines word for word and says
 # what each command leaves on disk.
 _INTERRUPTED = {
     "download": "interrupted; every file saved so far is kept. Run the same command again "

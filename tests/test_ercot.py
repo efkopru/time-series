@@ -9,7 +9,7 @@ reads a new file in full before it stores it.
 
 These are the tests of dfwload.ercot, the reader of the yearly files, and of
 download.find_archive_links, download.download_ercot and download.read_manifest,
-which fetch them and keep track of them (README, "Time" and "Getting and
+which fetch them and keep track of them (DETAILS.md, "Time" and "Getting and
 refreshing the data"). They need nothing in data/ and reach no site: the sheets
 are made in memory, the downloads are answered by FakeClient and written under
 pytest's tmp_path, and no test is skipped. To run them alone:

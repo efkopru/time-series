@@ -4,7 +4,7 @@ Unless a test says otherwise load_mw is the row number, so a forecast names the 
 was copied from: forecast 72 for row 96 means "taken from 24 hours earlier".
 
 What is pinned: dfwload.baselines.SeasonalNaive, on its own (predict() on a history and a
-future cut by split) and inside the harness (dfwload.backtest). The README uses it under
+future cut by split) and inside the harness (dfwload.backtest). DETAILS.md uses it under
 "The backtest harness" and "Yardsticks".
 
 The made-up data (make_data) is 14 days of hourly rows from 1 March 2025 00:00 UTC, rows

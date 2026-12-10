@@ -12,7 +12,7 @@ saved in its own style passes as it does there.
 
 What is tested: src/dfwload/compare.py, and the `compare` command of
 src/dfwload/cli.py. The rule and the reasons for its numbers are written out in
-src/dfwload/config.py, under "data quality". README.md has the rule in "The rule
+src/dfwload/config.py, under "data quality". DETAILS.md has the rule in "The rule
 behind `sources_disagree`", the command and its report in "Extending the
 comparison with EIA's data", and what a stopped write leaves behind in
 "Interrupting a command".
@@ -1325,7 +1325,7 @@ def test_a_revision_that_lowers_the_ratios_shows_in_the_median_with_its_sign(sou
 # later days extend the series to 30 November 2026.
 # The day is compare._PINNED_UNTIL. It lies 60 days before 31 October 2026, the last day of
 # the table as shipped, so days that come after that table are out of reach of every day up
-# to it. README.md names the pinned figures under "reference/archive_vs_operational_daily.csv".
+# to it. DETAILS.md names the pinned figures under "reference/archive_vs_operational_daily.csv".
 
 # The tests that the paragraph names and what each pins, as compare._PINNED_TESTS has them.
 # A test below holds the two texts equal and looks for the three tests under those names.
@@ -2112,7 +2112,7 @@ def test_a_sources_disagree_row_changed_by_hand_is_reported_and_put_back(
 
 # --- compare --write: both files or neither, and the pair they replaced --------------------------
 # The steps of a write that these tests stop one by one are numbered in the docstring of
-# compare._write. README.md says what a stopped write leaves, under "Interrupting a command".
+# compare._write. DETAILS.md says what a stopped write leaves, under "Interrupting a command".
 
 # The names of the two reference files. Tests further up use them as well: a name set outside
 # any function is looked up when the test runs, so it may be set below the test.
@@ -3516,7 +3516,7 @@ def test_a_flags_file_that_is_not_utf_8_is_refused_with_the_byte_that_is_not(roo
 # --- the command line ----------------------------------------------------------------------------
 # cli.main returns the exit code of the command: 0 done, 1 a problem it reported, 130
 # interrupted with Ctrl+C. A command line that it cannot read ends in SystemExit with code 2.
-# README.md gives the four codes under "When a site says no".
+# DETAILS.md gives the four codes under "When a site says no".
 
 
 def test_compare_is_a_command_of_its_own(monkeypatch):
@@ -3647,7 +3647,7 @@ def test_ctrl_c_during_a_comparison_says_what_was_written(monkeypatch, capsys, a
 # Whether those two columns are what the files in data/raw give is not tested here:
 # test_the_ratio_column_is_what_the_files_in_data_raw_give in tests/test_data_integrity.py
 # does that, once EIA's files are there. If one of the three fails,
-# `uv run dfwload compare --from-table` says what differs and writes nothing; README.md,
+# `uv run dfwload compare --from-table` says what differs and writes nothing; DETAILS.md,
 # "reference/archive_vs_operational_daily.csv", says how the table is made again.
 
 

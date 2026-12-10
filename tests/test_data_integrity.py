@@ -30,7 +30,7 @@ cells it is, or how to work it out.
 How to run: `uv run pytest tests/test_data_integrity.py` for this file alone.
 The 56 tests that take the fixture load, hourly_weather, people or dataset are
 the ones skipped without data/processed; the README counts them under "Getting
-started". Its sections "What is where", "Time" and "Data quality" describe the
+started". DETAILS.md's sections "What is where", "Time" and "Data quality" describe the
 files, the clock and the quality codes that are checked here.
 """
 
@@ -151,7 +151,7 @@ def dataset() -> pd.DataFrame:
 
 
 def test_load_has_the_promised_columns_and_types(load):
-    # The columns of the README's table under "data/processed/load_hourly.parquet", in order.
+    # The columns of DETAILS.md's table under "data/processed/load_hourly.parquet", in order.
     assert list(load.columns) == [
         "ts_utc",
         "ts_local",
@@ -442,7 +442,7 @@ MIN_PAIRED_HOURS = 20
 # The two sides of the step of December 2025 in the level of the ratio. Each side has usual
 # levels of its own, and 3 and 4 December 2025, for which the operational series has no
 # values, are on neither (config.DISAGREE_LAST_DAY_BEFORE_STEP and
-# DISAGREE_FIRST_DAY_AFTER_STEP; README, "Two official series, and a step").
+# DISAGREE_FIRST_DAY_AFTER_STEP; DETAILS.md, "Two official series, and a step").
 LAST_DAY_BEFORE_STEP = pd.Timestamp("2025-12-02")
 FIRST_DAY_AFTER_STEP = pd.Timestamp("2025-12-05")
 # What the source column of every sources_disagree row says (config.DISAGREE_SOURCE).
@@ -632,7 +632,7 @@ ANOTHER_DAY_TO_COUNT_TO = (
     "of this test and the day in _PINNED_TESTS, and the name in _WHOLE_TABLE_TESTS; in "
     "tests/test_compare.py, PINNED_TESTS, SHIPPED_TABLE_TESTS, the texts and test names that "
     "give the day, and the figures of the rows made up for it, which follow from its place in "
-    "the made-up series as the comments beside them say; in README.md, the sentences that name "
+    "the made-up series as the comments beside them say; in DETAILS.md, the sentences that name "
     "the day or this test."
 )
 
@@ -685,7 +685,7 @@ def test_the_test_of_the_flagged_days_says_what_it_needs_once_its_day_is_far():
         "the name of this test and the day in _PINNED_TESTS, and the name in _WHOLE_TABLE_TESTS; "
         "in tests/test_compare.py, PINNED_TESTS, SHIPPED_TABLE_TESTS, the texts and test names "
         "that give the day, and the figures of the rows made up for it, which follow from its "
-        "place in the made-up series as the comments beside them say; in README.md, the "
+        "place in the made-up series as the comments beside them say; in DETAILS.md, the "
         "sentences that name the day or this test."
     )
     # Far below its usual level too, by 2.1 percent: the deviation keeps its sign.

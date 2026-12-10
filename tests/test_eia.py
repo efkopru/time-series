@@ -8,7 +8,7 @@ by the code under test. North Central's value in hour number i of the half-year 
 10000 + i, so a value read into the wrong hour cannot hide.
 
 These are the tests of dfwload.eia, the reader that `uv run dfwload compare` uses and
-that the downloader runs over every file before it stores it (README, "Extending the
+that the downloader runs over every file before it stores it (DETAILS.md, "Extending the
 comparison with EIA's data"). They need nothing in data/ and reach no site: every file
 is made here, in memory or under pytest's tmp_path, and no test is skipped. To run
 them alone: `uv run pytest tests/test_eia.py`.
@@ -598,7 +598,7 @@ def every_half_year(first, last):
 
 # The half-years that had a SUBREGION file on EIA's list on 4 December 2026: 17 of them.
 # The first, 2018_Jul_Dec, has no value for North Central, which is why config.EIA_FIRST_YEAR
-# is 2019 and a first download fetches the other 16 (README, "Extending the comparison with
+# is 2019 and a first download fetches the other 16 (DETAILS.md, "Extending the comparison with
 # EIA's data"). The list made here has 1 + 17 * 3 = 52 lines.
 LISTED = every_half_year((2018, "Jul_Dec"), (2026, "Jul_Dec"))
 

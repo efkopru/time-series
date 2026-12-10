@@ -11,7 +11,7 @@ its limits on size and its refusals; download_eia, from the file list to the
 manifest entry: what it asks for on a first run and on later ones, what it keeps,
 what it refuses, and what an interruption or a locked or full disk leaves behind;
 read_manifest; and which sources download_all fetches. eia.read_operational then
-reads what was saved, as `uv run dfwload compare` does. The README gives the
+reads what was saved, as `uv run dfwload compare` does. DETAILS.md gives the
 background under "Extending the comparison with EIA's data", "When a site says no",
 "Interrupting a command" and, for the notice about EIA's terms, "Sources, licences
 and attribution".

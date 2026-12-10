@@ -10,7 +10,7 @@ applies the plain functions to all rows or to each group. `skill` compares two s
 tables.
 
 This module reads and writes no file, and no command runs it: it is imported in a
-notebook or a script, as in README.md, "The backtest harness". `score` and `skill` use
+notebook or a script, as in DETAILS.md, "The backtest harness". `score` and `skill` use
 these columns of a table of results:
 
     y, yhat     the actual and the forecast, in the unit of the target (MW for this
@@ -22,7 +22,7 @@ these columns of a table of results:
                 `score` reads its calendar keys from it
 
 Nothing here reads the clock or draws a random number, so the same table always gives
-the same figures. README.md says how to use the quality codes under "Using the codes" and
+the same figures. DETAILS.md says how to use the quality codes under "Using the codes" and
 gives figures to compare with under "Yardsticks". tests/test_metrics.py checks every
 measure against sums worked out by hand.
 """

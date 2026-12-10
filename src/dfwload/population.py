@@ -29,7 +29,7 @@ here writes a file or contacts a site.
 A `year` here is the year of a 1 July estimate. The build gives every hour the
 shares of the local (Central time) calendar year in which it starts.
 
-In README.md: "data/processed/population_annual.parquet" and "Sources, licences
+In DETAILS.md: "data/processed/population_annual.parquet" and "Sources, licences
 and attribution".
 """
 
@@ -44,7 +44,7 @@ import pandas as pd
 from dfwload import config
 
 # The columns of the table that combine() returns, in the order in which
-# population_annual.parquet has them. README.md says what each one holds.
+# population_annual.parquet has them. DETAILS.md says what each one holds.
 COLUMNS: tuple[str, ...] = ("county", "fips", "year", "population", "source")
 # The files keep the names the Census Bureau gives them, on disk and in `source`.
 INTERCENSAL_FILE = config.CENSUS_COUNTY_2010S_URL.rsplit("/", 1)[-1]

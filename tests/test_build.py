@@ -16,7 +16,7 @@ config there. One test reads a file of the repository,
 reference/load_quality_flags.csv, to keep its rows in order. No test reaches
 the network (tests/conftest.py sees to that).
 
-How to run: `uv run pytest tests/test_build.py` for this file alone. The README
+How to run: `uv run pytest tests/test_build.py` for this file alone. DETAILS.md
 describes the flags file under "reference/load_quality_flags.csv", the four
 processed files under "What is where", and what an interrupted or refused build
 leaves behind under "Interrupting a command".
@@ -689,7 +689,7 @@ def dataset_for(load: pd.DataFrame, weather_hours: tuple[str, int], by_year: dic
 def test_dataset_has_exactly_the_promised_columns():
     load = hourly_load("2021-01-01 00:00", 3)
     dataset = dataset_for(load, ("2021-01-01 00:00", 24), {2021: (1, 1, 1, 1)})
-    # The columns of the README's table under "data/processed/dataset_hourly.parquet", in order.
+    # The columns of DETAILS.md's table under "data/processed/dataset_hourly.parquet", in order.
     assert list(dataset.columns) == [
         "ts_utc",
         "ts_local",
@@ -1527,7 +1527,7 @@ def test_download_command_passes_years_and_options_on(monkeypatch):
 def test_download_command_refuses_years_outside_the_study_window(years, capsys):
     # In turn: a start before config.FIRST_YEAR (2012), the last year before the first, an
     # end after the current year, and two that read neither as a year nor as FIRST-LAST. 2 is
-    # the exit code for a command line that could not be read (README, "When a site says no").
+    # the exit code for a command line that could not be read (DETAILS.md, "When a site says no").
     with pytest.raises(SystemExit) as stopped:
         cli.main(["download", "--years", years])
     assert stopped.value.code == 2

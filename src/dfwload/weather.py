@@ -31,7 +31,7 @@ build.build_dataset). The downloader uses parse_year to check an answer before
 it stores it, and covers_whole_year to see whether a year on disk has to be
 fetched again. Nothing here writes a file or contacts a site.
 
-In README.md: "data/processed/weather_hourly.parquet", "Things that bite" (the
+In DETAILS.md: "data/processed/weather_hourly.parquet", "Things that bite" (the
 weather is reanalysis) and "Sources, licences and attribution" (how to credit
 Open-Meteo, and what was changed).
 """
