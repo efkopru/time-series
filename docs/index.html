@@ -4,7 +4,7 @@
   (https://github.com/efkopru/time-series), made from the public sources the page lists.
   Plain HTML, CSS and SVG with a little JavaScript: no library, no font, no
   image. With Basemap: None (the default) nothing is fetched; a basemap the
-  reader chooses loads map tiles from Esri.
+  reader chooses loads map tiles from the U.S. Geological Survey.
 -->
 <html lang="en">
 <head>
@@ -23,6 +23,16 @@
 </script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="Each Texas county drawn in the electricity weather zone where ERCOT's ZIP-code table puts most of its land, with the four counties around Dallas-Fort Worth and their ERA5 weather cells.">
+<link rel="canonical" href="https://efkopru.github.io/time-series/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://efkopru.github.io/time-series/">
+<meta property="og:title" content="Texas counties by electricity weather zone">
+<meta property="og:description" content="An interactive map: which electricity weather zone each Texas county falls in, and the four counties whose weather a load-forecasting project uses.">
+<meta property="og:image" content="https://efkopru.github.io/time-series/images/map.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Map of Texas counties with the North Central electricity weather zone in blue and four counties around Dallas-Fort Worth in a darker blue.">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:,">
 <title>Texas counties by electricity weather zone</title>
 <style>
@@ -96,8 +106,8 @@
     --cur-row: #2c2c2c;
   }
   /* Over a basemap the map is drawn in the basemap's tone, whatever the page's theme: dark lines and
-     dark text with light halos over the light tiles (Light, Streets), light ones with dark halos over
-     the dark tiles (Dark, Satellite). The chosen zone and the four counties become translucent blues,
+     dark text with light halos over the light tiles (Topo), light ones with dark halos over the dark
+     tiles (Satellite). The chosen zone and the four counties become translucent blues,
      so the tiles read through them. These sets apply inside the map box and to the legend's swatches. */
   .tone-light {
     --ink: #161616; --ink-2: #3a3a3a; --ctx: #3a3a3a; --water-text: #2c4e63; --surface: #ffffff;
@@ -221,10 +231,8 @@
   /* the tiles: a canvas under the map's drawing, in the same transform, shown only with a basemap on */
   #tiles { position: absolute; left: 0; top: 0; display: none; pointer-events: none; }
   #mapbox.bm #tiles { display: block; }
-  #mapbox.bm[data-bm="light"] { background: #efefef; }   /* under tiles still on their way: the tiles' land */
-  #mapbox.bm[data-bm="streets"] { background: #f3f1da; }
-  #mapbox.bm[data-bm="dark"] { background: #414143; }
-  #mapbox.bm[data-bm="satellite"] { background: #4d4733; }
+  #mapbox.bm[data-bm="topo"] { background: #e7e8e7; }   /* under tiles still on their way: the tiles' land */
+  #mapbox.bm[data-bm="satellite"] { background: #51512f; }
   /* over the imagery, bright desert and dark forest alike: a dark casing under the white borders */
   #map .lcase { display: none; fill: none; stroke: rgba(0, 0, 0, 0.5); stroke-width: 3.2px; stroke-linejoin: round;
     vector-effect: non-scaling-stroke; }
@@ -306,10 +314,10 @@
     vector-effect: non-scaling-stroke; }
   #map .chline { fill: none; stroke: var(--pick); stroke-width: 3.2px; stroke-linejoin: round;
     vector-effect: non-scaling-stroke; }
-  /* Streets names places in its tiles: a wide white casing would rub letters out of those names, so
-     over Streets the casings are thin and faint (the dark line alone carries the outline) */
-  #mapbox.bm[data-bm="streets"] #map .chcase, #mapbox.bm[data-bm="streets"] #map .fourcase,
-  #mapbox.bm[data-bm="streets"] #map .hovcase { stroke-width: 3px; stroke-opacity: 0.4; }
+  /* Topo names places in its tiles: a wide white casing would rub letters out of those names, so
+     over Topo the casings are thin and faint (the dark line alone carries the outline) */
+  #mapbox.bm[data-bm="topo"] #map .chcase, #mapbox.bm[data-bm="topo"] #map .fourcase,
+  #mapbox.bm[data-bm="topo"] #map .hovcase { stroke-width: 3px; stroke-opacity: 0.4; }
   #map .noev, #map .overlay, #map .overlay * { pointer-events: none; }
   #map .st { fill: var(--st); stroke: var(--surface); stroke-width: 1.2px; }
   #map .st.hot { stroke: var(--ink); stroke-width: 1.8px; }
@@ -323,7 +331,7 @@
      colour of the ground under it. */
   #map text { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
   #map .lb { paint-order: stroke; stroke-width: 3px; stroke-linejoin: round; }
-  #map .lbox { fill: rgba(255, 255, 255, 0.9); stroke: rgba(0, 0, 0, 0.1); stroke-width: 0.8px; }   /* over Streets only */
+  #map .lbox { fill: rgba(255, 255, 255, 0.9); stroke: rgba(0, 0, 0, 0.1); stroke-width: 0.8px; }   /* over Topo only */
   #map .h-land { stroke: var(--halo-land); } #map .h-out { stroke: var(--halo-out); }
   #map .h-sea { stroke: var(--halo-sea); } #map .h-surface { stroke: var(--halo); }
   #map .h-zone { stroke: var(--zone); } #map .h-four { stroke: var(--four); }
@@ -545,6 +553,7 @@
   @media (max-width: 560px) {
     main { padding: 20px 12px 36px; }
     .layers { margin-left: 0; width: 100%; }
+    .plate-sub { border-top: 1px solid var(--border); border-bottom: 0; }   /* under the map here: see arrangePlate */
     .plate-foot { padding: 10px 12px 14px; }
     .panel { padding: 16px 14px; }
     .about > summary { padding: 13px 12px 13px 14px; }
@@ -602,13 +611,12 @@
         <div class="bm-pick">
           <span class="ctl-label" id="bm-label">Basemap</span>
           <div class="seg" id="bm-seg" role="group" aria-labelledby="bm-label" aria-describedby="bm-about">
-            <button type="button" data-bm="none">None</button><button type="button" data-bm="light">Light</button><button
-              type="button" data-bm="dark">Dark</button><button type="button" data-bm="streets">Streets</button><button
+            <button type="button" data-bm="none">None</button><button type="button" data-bm="topo">Topo</button><button
               type="button" data-bm="satellite">Satellite</button>
           </div>
         </div>
-        <p class="bm-about" id="bm-about">A basemap loads Esri&rsquo;s map tiles from the internet;
-          None keeps the page offline.</p>
+        <p class="bm-about" id="bm-about">A basemap loads map tiles from the U.S. Geological
+          Survey; None keeps the page offline.</p>
       </div>
       <div class="plate-zones">
         <span class="ctl-label" id="zones-label">Weather zone</span>
@@ -657,7 +665,7 @@
           is mostly outside ERCOT; a county drawn in a zone may still not be inside it. North Central is not
           affected.</p>
         <p>The project takes each of its four counties&rsquo; weather from ERA5 at the county&rsquo;s 2020
-          centre of population. Tick &ldquo;ERA5 weather cells&rdquo; above the map to see where: the centre of
+          centre of population. Tick &ldquo;ERA5 weather cells&rdquo; by the map to see where: the centre of
           population (a ring, when zoomed in) and the grid point Open-Meteo answers from (a dot), the centre
           of the 0.25&deg; square drawn round it. The chosen zone is blue and, with North Central
           chosen, the four counties a stronger blue; zoomed in, both take quieter tints (lighter in the
@@ -673,13 +681,13 @@
           tip and 1.24 times along its northern edge, so the north is drawn a little bigger than the south;
           the scale bar holds at the latitude of the map&rsquo;s middle.</p>
         <p>With Basemap: None, the default, the map is the page&rsquo;s own drawing and the page makes no
-          request: it works offline. A basemap loads Esri&rsquo;s map tiles from the internet while it is on:
-          Light and Dark are Esri&rsquo;s grey canvases without names, Streets its World Street Map,
-          Satellite its World Imagery. The page then asks Esri&rsquo;s server only for the tiles of the area
-          in view, without cookies or a referrer. Over a basemap, land and water and the states round
-          Texas are the basemap&rsquo;s; the page draws the county and zone borders, the chosen zone and
-          its own marks and names (over Streets, which names places itself, only the zones&rsquo; names and
-          its notes). The county outlines are simplified for 1:5,000,000 and the basemaps are more
+          request: it works offline. A basemap loads map tiles of the U.S. Geological Survey&rsquo;s National
+          Map from the internet while it is on: Topo has roads, places, water and relief; Satellite is
+          satellite imagery and, closer in, aerial photographs. The Survey offers both free, in the public
+          domain. The page then asks its server only for the tiles of the area in view, without cookies or
+          a referrer. Over a basemap, land and water and the states round Texas are the basemap&rsquo;s;
+          the page draws the county and zone borders, the chosen zone and its own marks and names (over
+          Topo, which names places itself, only the zones&rsquo; names and its notes). The county outlines are simplified for 1:5,000,000 and the basemaps are more
           detailed, so, zoomed in, a county line can stray from the road or shore it follows on the
           tiles.</p>
       </div>
@@ -1167,7 +1175,7 @@
   var openAll = HASH.details === "1";   // details=1 (for links): every folded part starts open
   // The basemap: "none" (the page's own drawing, the default: nothing is fetched), or tiles from the
   // internet. basemap= in the address (for links) wins, else the reader's last choice kept in this browser.
-  var BM_KEY = "texas_weather_zones.basemap", BM_RE = /^(none|light|dark|streets|satellite)$/;
+  var BM_KEY = "texas_weather_zones.basemap", BM_RE = /^(none|topo|satellite)$/;
   var basemap = "none";
   (function () {
     var b = String(HASH.basemap || "").toLowerCase();
@@ -1308,28 +1316,26 @@
 
   // ---- basemaps: map tiles from the internet, asked for only while one is chosen ---------------
   // Each: its tone (the map's lines and names are drawn dark over "light" tiles, light over "dark"
-  // ones), a ground colour for the legend's swatches, whether its tiles name places themselves, the
-  // address of a tile, and its attribution (each service's own copyright text). All four are Esri's,
-  // served without a key; Light and Dark are its grey canvases without names, so the map's own names
-  // are the only ones. (CARTO's keyless tiles now come back as an "API key required" picture.)
-  var COPY = ch(0xa9), MDASH = ch(0x2014);
-  var ESRI_REST = "https://server.arcgisonline.com/ArcGIS/rest/services/";
-  function esri(service) {   // Esri's tiles go z/y/x
-    return function (z, x, y) { return ESRI_REST + service + "/MapServer/tile/" + z + "/" + y + "/" + x; };
+  // ones), a ground colour for the legend's swatches (the tiles' mean colour over central Texas),
+  // whether its tiles name places themselves, the address of a tile, and its attribution: the words
+  // the Survey asks for, then the service's own copyright text. Both are map services of the USGS's
+  // National Map, free and in the public domain, served without a key.
+  var MDASH = ch(0x2014);
+  var USGS_REST = "https://basemap.nationalmap.gov/arcgis/rest/services/";
+  function usgs(service) {   // its tiles go z/y/x
+    return function (z, x, y) { return USGS_REST + service + "/MapServer/tile/" + z + "/" + y + "/" + x; };
   }
-  var CANVAS_ATTR = "Powered by Esri " + MID + " Tiles " + COPY + " Esri " + MDASH + " Esri, HERE, Garmin, (c) OpenStreetMap contributors, and the GIS user community";
+  var USGS_ATTR = "Map services and data available from U.S. Geological Survey, National Geospatial Program " + MDASH + " ";
   var BM = Object.create(null);
-  BM.light = { label: "Light", tone: "light", ground: "#efefef", names: false, url: esri("Canvas/World_Light_Gray_Base"),
-    service: "Canvas/World_Light_Gray_Base", what: "Esri's Light Gray Canvas (its base, without names)", attr: CANVAS_ATTR };
-  BM.dark = { label: "Dark", tone: "dark", ground: "#414143", names: false, url: esri("Canvas/World_Dark_Gray_Base"),
-    service: "Canvas/World_Dark_Gray_Base", what: "Esri's Dark Gray Canvas (its base, without names)", attr: CANVAS_ATTR };
-  BM.streets = { label: "Streets", tone: "light", ground: "#f3f1da", names: true, url: esri("World_Street_Map"),
-    service: "World_Street_Map", what: "Esri's World Street Map",
-    attr: "Powered by Esri " + MID + " Tiles " + COPY + " Esri " + MDASH + " Sources: Esri, HERE, Garmin, USGS, Intermap, INCREMENT P, NRCan, Esri Japan, " +
-      "METI, Esri China (Hong Kong), Esri Korea, Esri (Thailand), NGCC, (c) OpenStreetMap contributors, and the GIS User Community" };
-  BM.satellite = { label: "Satellite", tone: "dark", ground: "#7a6a44", names: false, url: esri("World_Imagery"),
-    service: "World_Imagery", what: "Esri's World Imagery",
-    attr: "Powered by Esri " + MID + " Tiles " + COPY + " Esri " + MDASH + " Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community" };
+  BM.topo = { label: "Topo", tone: "light", ground: "#e7e8e7", names: true, url: usgs("USGSTopo"),
+    service: "USGSTopo", what: "USGS Topo (roads, places, water and relief)",
+    attr: USGS_ATTR + "USGS The National Map: National Boundaries Dataset, 3DEP Elevation Program, Geographic Names " +
+      "Information System, National Hydrography Dataset, National Land Cover Database, National Structures Dataset, and " +
+      "National Transportation Dataset; USGS Global Ecosystems; U.S. Census Bureau TIGER/Line data; USFS Road data; " +
+      "Natural Earth Data; U.S. Department of State HIU; NOAA National Centers for Environmental Information" };
+  BM.satellite = { label: "Satellite", tone: "dark", ground: "#51512f", names: false, url: usgs("USGSImageryOnly"),
+    service: "USGSImageryOnly", what: "USGS Imagery Only (satellite imagery and aerial photographs)",
+    attr: USGS_ATTR + "USDA, USGS The National Map: Orthoimagery" };
 
   // The tiles go on a canvas under the SVG, in the map's transform. Tile zoom z: the one whose scale
   // (256 * 2^z px round the world) is nearest the map's (screen px per Mercator metre, times the
@@ -1367,7 +1373,7 @@
     }
     var now = performance.now();
     var z = Math.round(Math.log(K() / 1000 * dpr * WORLD / 256) / Math.LN2);
-    z = Math.max(0, Math.min(18, z));
+    z = Math.max(0, Math.min(16, z));   // the services' tiles go down to zoom 16
     var n = Math.pow(2, z), ts = WORLD / n;
     var X0 = ux(0) * 1000 + ORX, X1 = ux(W) * 1000 + ORX, Ytop = ORY - vy(0) * 1000, Ybot = ORY - vy(H) * 1000;
     var c0 = Math.max(0, Math.floor((X0 + HALF) / ts)), c1 = Math.min(n - 1, Math.floor((X1 + HALF) / ts));
@@ -1576,7 +1582,7 @@
     if (tflying) armStall(); else { clearTimeout(stallTimer); stallTimer = 0; }   // the watch on answers starts anew
     tcache.forEach(function (t, key) { if (t.st === 3) tcache.delete(key); });   // failed tiles are asked for again
     document.getElementById("announce").textContent = b === "none" ? "Basemap: none; the page is offline." :
-      "Basemap: " + BM[b].label + ", map tiles from Esri.";
+      "Basemap: " + BM[b].label + ", map tiles from the U.S. Geological Survey.";
     applyBasemap();
   }
   bmSeg.querySelectorAll("button").forEach(function (btn) {
@@ -1591,7 +1597,7 @@
     applyBasemap();
   });
 
-  // Over a basemap that names places itself (Streets), the map's own names keep off its names where
+  // Over a basemap that names places itself (Topo), the map's own names keep off its names where
   // they can. Those are dark grey or black and unsaturated, unlike its roads, water and land, so they
   // are read from the tiles' pixels (the tiles come with CORS, so the page may read them; if the
   // browser refuses, nothing is avoided): the count of such pixels in squares of INK px. This is read
@@ -1733,7 +1739,7 @@
     function boxAt(x, y, w, px) { return [x - 2, y - px * 0.82 - 1, w + 4, px * 1.05 + 3]; }
     // the ground under a screen point, as the label's halo and (on a blue fill) its text colour; over
     // a basemap, the basemap's tone (the translucent fills take no text colour of their own). Over a
-    // basemap that names places itself (Streets), county names would land on its towns' names: the
+    // basemap that names places itself (Topo), county names would land on its towns' names: the
     // map then names only the zones, and the four project counties in a note.
     var onTiles = bmLook(), tileNames = onTiles && BM[basemap].names;
     // where the basemap's own names are: read whenever the map is still (a moving map's frames skip it,
@@ -1949,7 +1955,7 @@
       var nw = 0, nh = 0;
       Ls.forEach(function (l) { nw = Math.max(nw, l.w); nh += l.lh; });
       // passes: off Texas and clear of the state lines, off Texas, then (unless offOnly) anywhere free;
-      // over Streets, all of them first off the basemap's own names
+      // over Topo, all of them first off the basemap's own names
       for (var ik = 0; ik < (ink ? 2 : 1); ik++) {
       for (var pass = 0; pass < (o.offOnly ? 2 : 3); pass++) {
         for (var j = 0; j < o.dirs.length; j++) {
@@ -2101,7 +2107,7 @@
       var placed = false, dys = [[0, 0], [0, zpx + 4], [0, -(zpx + 4)], [8, 0], [-8, 0]], tiers = dots.length ? 2 : 1, fi, si, di2, zm;
       // 1. the whole name on the zone's fill, clear of the other labels, and where it can of drawn
       // lines (a bay's shore, a thin neck of the border) and of point marks
-      for (var zk = 0; zk < (ink ? 6 : 3) && !placed; zk++) {   // over Streets, first off its own names
+      for (var zk = 0; zk < (ink ? 6 : 3) && !placed; zk++) {   // over Topo, first off its own names
         var cr = zk % 3, offInk = ink && zk < 3;   // off the lines by the halo, by the text, or not
         for (var nd = 0; nd < tiers && !placed; nd++) {
           for (fi = 0; fi < forms.length && !placed; fi++) {
@@ -2179,7 +2185,7 @@
         var own = function (c) { return c.d.zone === z.code; }, other = function (c) { return c.d.zone !== zone; };
         var chosenZ = function (c) { return c.d.zone === zone; };
         var tries = [[0, 0], [0, px + 5], [0, -(px + 5)], [8, 0], [-8, 0]], fm = formsOf(s, px, wt, ls, isO), m2, f2, i2, j2;
-        for (var zq = 0; zq < (ink ? 12 : 6); zq++) {   // over Streets, all six first off its own names
+        for (var zq = 0; zq < (ink ? 12 : 6); zq++) {   // over Topo, all six first off its own names
           var pass = zq % 6, offInk2 = ink && zq < 6, best2 = null;
           for (var t5 = 0; t5 < tiers; t5++) {
             for (f2 = 0; f2 < (pass === 5 ? 1 : fm.length); f2++) {
@@ -2228,7 +2234,7 @@
 
     // station ids when zoomed in, off the cells' edges and the four counties' outline. The block kept
     // round the four counties for the note naming them is not kept from the ids: their stations are
-    // named there too. Over Streets, each id first tries the spots clear of the basemap's own names.
+    // named there too. Over Topo, each id first tries the spots clear of the basemap's own names.
     if (showSt && view.k >= 3) {
       if (fourBlock) { var fbi = boxes.indexOf(fourBlock); if (fbi >= 0) boxes.splice(fbi, 1); }
       stations.forEach(function (s) {
@@ -3145,9 +3151,9 @@
   }
   // the basemaps' tiles: asked for only while a basemap is on, and not stored
   var lt = h("li", null, null, ul);
-  h("div", "w", "Basemap tiles: Esri's, from the internet only while a basemap is on (not stored)", lt);
-  ["light", "dark", "streets", "satellite"].forEach(function (k) {
-    var b = BM[k], page = ESRI_REST + b.service + "/MapServer";
+  h("div", "w", "Basemap tiles: the U.S. Geological Survey's, public domain, from the internet only while a basemap is on (not stored)", lt);
+  ["topo", "satellite"].forEach(function (k) {
+    var b = BM[k], page = USGS_REST + b.service + "/MapServer";
     h("div", "bm-src", b.label + ": " + b.what, lt);
     var a = h("a", null, null, h("div", null, null, lt));
     a.href = page;
@@ -3246,6 +3252,27 @@
     else if (sysDark.addListener) sysDark.addListener(onSys);
   }
   document.getElementById("about").open = openAll;
+
+  // On a phone the layer boxes and the basemap row go under the map, so that the map itself shows on
+  // the first screen. They are moved in the page, not only drawn elsewhere, so that the order of the
+  // Tab key and of a screen reader stays the order seen.
+  var rowSub = plate.querySelector(".plate-sub"), rowLayers = plate.querySelector(".layers");
+  function arrangePlate(phone) {
+    var held = document.activeElement;   // moving a row takes the focus off a button in it: given back below
+    if (phone) {
+      rowSub.insertBefore(rowLayers, rowSub.firstChild);
+      plate.insertBefore(rowSub, plate.querySelector(".plate-foot"));
+    } else {
+      plate.querySelector(".plate-head").appendChild(rowLayers);
+      plate.insertBefore(rowSub, plate.querySelector(".plate-zones"));
+    }
+    if (held && held !== document.activeElement && plate.contains(held)) held.focus({ preventScroll: true });
+  }
+  if (window.matchMedia) {
+    var phoneMq = window.matchMedia("(max-width: 560px)");
+    arrangePlate(phoneMq.matches);
+    if (phoneMq.addEventListener) phoneMq.addEventListener("change", function (ev) { arrangePlate(ev.matches); });
+  }
 
   resize();
   choose(zone);
