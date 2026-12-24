@@ -1,5 +1,7 @@
 # Hourly electricity load around Dallas-Fort Worth: a forecasting practice project
 
+[![checks](https://github.com/efkopru/time-series/actions/workflows/checks.yml/badge.svg)](https://github.com/efkopru/time-series/actions/workflows/checks.yml)
+
 This project is for practising time-series forecasting on real data. No public source measures
 hourly electricity demand for Dallas, Tarrant, Collin and Denton counties, separately or together.
 The smallest publicly measured area that contains all four is ERCOT's North Central weather zone, so
@@ -7,9 +9,14 @@ the target here is that zone's hourly load, from 2012 to the latest month ERCOT 
 four counties hold about three quarters of the zone's population: 7,276,388 people in 2025, out of
 roughly 9.7 million in the zone (the zone figure is an estimate built from ERCOT's ZIP-code table of
 the zone and has not been checked independently). Nothing here forecasts the four counties' own
-load, and there are no forecasting models: those are yours to build.
+load, and no forecasting model is built yet: so far there are the data, its checks, a backtest
+harness and the baselines that a model has to beat.
 
-What you get:
+[![Map of Texas counties with the North Central electricity weather zone in blue and Dallas, Tarrant, Collin and Denton counties in a darker blue](docs/images/map.png)](https://efkopru.github.io/time-series/)
+
+*The project's zone and its four counties. The picture links to the interactive map.*
+
+What is here:
 
 - a downloader and a build step that turn ERCOT, Open-Meteo and Census Bureau files into four
   tidy tables (`data/processed`);
@@ -24,6 +31,12 @@ What you get:
   exercises;
 - an interactive map of Texas counties by electricity weather zone:
   https://efkopru.github.io/time-series/.
+
+![Line chart of the actual hourly load and the day-ahead forecasts of the two baselines, 20 to 26 July 2026](docs/images/baseline-week.png)
+
+*The yardstick in one summer week. Both baselines are issued at 14:00 the day before:
+`SeasonalNaive(24)` repeats the same hour of the day before (of two days before, for the hours not
+yet known at 14:00), and `SeasonalNaive(168)` the same hour of the week before. Load data: ERCOT.*
 
 ## Getting started
 
@@ -55,7 +68,7 @@ uv run dfwload build
 
 `uv run pytest` runs the tests: with the data, 868 tests pass and 1 is skipped until EIA's files
 are in `data/raw/eia` too (then all 869 pass); without `data/processed`, 813 pass and 56 are
-skipped. `uv run jupyter lab` opens JupyterLab: start with `notebooks/01_starter.ipynb`.
+skipped. GitHub runs lint and those 813 on every push. `uv run jupyter lab` opens JupyterLab: start with `notebooks/01_starter.ipynb`.
 [DETAILS.md](DETAILS.md#getting-started) has the full instructions.
 
 ## Known limits

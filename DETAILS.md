@@ -13,7 +13,7 @@ the zone and has not been checked independently). The rest live mostly in 31 oth
 including those around Waco and Killeen-Temple. The four counties come in where real county data
 exists: hourly ERA5 weather at each county's 2020 Census centre of population, and Census population
 estimates used as weights for averaging it. Nothing here forecasts the four counties' own load, and
-there are no forecasting models: those are yours to build.
+no forecasting model is built yet.
 
 What you get:
 
@@ -28,8 +28,8 @@ What you get:
   exercises;
 - an interactive map of Texas counties by electricity weather zone, with the four counties, their
   ERA5 weather cells and the airport weather stations: https://efkopru.github.io/time-series/
-  (`docs/index.html`: one self-contained page, made once from the public sources it lists, that
-  works offline).
+  (`docs/index.html`: one self-contained page, made from the public sources it lists, that works
+  offline unless a basemap is chosen).
 
 ## Getting started
 
@@ -287,9 +287,12 @@ data/reference_previous/
 reference/        load_quality_flags.csv, archive_vs_operational_daily.csv, events.csv
 notebooks/        01_starter.ipynb
 docs/             index.html, the interactive map at https://efkopru.github.io/time-series/: a
-                  static page made on 7 December 2026 from the public files it lists, by a
-                  one-off script that is not in this repository (nothing here rebuilds it); and
+                  static page, edited by hand since a one-off script that is not in this
+                  repository put its data together on 7 December 2026 from the public files it
+                  lists; images/, the map's link preview and the chart in README.md; and
                   .nojekyll, which tells GitHub Pages to serve the folder as it is
+.github/workflows/
+                  checks.yml: lint, and the tests that need no data, on every push
 src/dfwload/      the package: config, download, ercot, eia, weather, population, build,
                   compare, backtest, metrics, baselines, cli
 tests/            unit tests, checks of the reference tables, and data checks that run once
