@@ -116,6 +116,11 @@ def workbook_bytes(payload: bytes, name: str) -> bytes:
         # offset outside the file (ValueError or OverflowError). Which kinds appear depends
         # on the damage and on the Python version, so every one is taken as damage.
         reason = str(exc).strip() or type(exc).__name__
+        # Later releases of Python 3.12 notice a member that is cut short before reading it, and
+        # call it "Overlapped entries (possible zip bomb)". The zip was found to hold one member,
+        # so there is no other for it to overlap: its data is shorter than its header says.
+        if reason.startswith("Overlapped entries"):
+            reason = "its data stops short"
         if len(reason) > _MAX_QUOTED:
             reason = reason[:_MAX_QUOTED] + "..."
         raise ArchiveError(f"{name}: damaged zip file ({reason})") from exc

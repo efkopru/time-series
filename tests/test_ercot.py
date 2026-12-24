@@ -589,8 +589,10 @@ def test_a_damaged_file_is_an_archive_error_that_names_the_file(tmp_path, damage
 
 
 def test_a_zip_whose_data_stops_short_says_so():
-    # zipfile reports this with an EOFError that has no text of its own, which would leave
-    # the message ending in an empty pair of brackets.
+    # zipfile reports this in two ways, and neither would tell a reader what happened. Python
+    # 3.12.1 raises an EOFError that has no text of its own, which would leave the message
+    # ending in an empty pair of brackets; 3.12.10 calls the member an overlap and "possible
+    # zip bomb".
     with pytest.raises(ercot.ArchiveError) as caught:
         ercot.workbook_bytes(damaged_zip("cut short"), "Native_Load_2026.zip")
     assert str(caught.value) == "Native_Load_2026.zip: damaged zip file (its data stops short)"
