@@ -12,11 +12,27 @@ the zone and has not been checked independently). Nothing here forecasts the fou
 load, and no forecasting model is built yet: so far there are the data, its checks, a backtest
 harness and the baselines that a model has to beat.
 
-[![Map of Texas counties with the North Central electricity weather zone in blue and Dallas, Tarrant, Collin and Denton counties in a darker blue](docs/images/map.png)](https://efkopru.github.io/time-series/)
+[![Map of Texas by electricity weather zone, shaded by how far a forecast that repeats yesterday's load misses, from 3.3 percent in Far West to 8.2 percent in East](docs/images/results.png)](https://efkopru.github.io/time-series/results.html)
 
-*The project's zone and its four counties. The picture links to the interactive map.*
+*The picture links to the [interactive results map](https://efkopru.github.io/time-series/results.html).*
 
-What is here:
+## Results so far
+
+Two naive forecasts set the yardstick for a model. Both are made at 14:00 the day before, and scored
+over 1 November 2025 to 31 October 2026:
+
+- **North Central:** repeating yesterday's load misses by 8.0 % on average, and repeating last
+  week's by 12.2 %.
+- **All eight weather zones:** repeating yesterday misses by 3.3 % in Far West to 8.2 % in East.
+  North Central is one of the two hardest zones.
+- **How sure the data is:** ERCOT publishes two hourly series for each zone. They differ least in
+  North Central, by 0.9 %. In North and West they differ by more than the forecasts miss.
+
+Read the [final report](docs/reports/final-report.md) ([PDF](docs/reports/final-report.pdf)) or its
+[two-page summary](docs/reports/summary-report.md) ([PDF](docs/reports/summary-report.pdf)), or take
+the [scores by zone and month](docs/reports/zone-scores.csv) as a table.
+
+## What is here
 
 - a downloader and a build step that turn ERCOT, Open-Meteo and Census Bureau files into four
   tidy tables (`data/processed`);
@@ -29,10 +45,11 @@ What is here:
   hours), `SeasonalNaive(168)` 1,909 MW and 12.22 % (12.19 % without flagged hours);
 - `notebooks/01_starter.ipynb`: a tour of the data, the baselines scored day-ahead, and staged
   exercises;
-- an interactive map of Texas counties by electricity weather zone:
+- the report, its PDFs and the results map, all made by one command (`uv run dfwload report`);
+- a second interactive map, of Texas counties by electricity weather zone:
   https://efkopru.github.io/time-series/.
 
-![Line chart of the actual hourly load and the day-ahead forecasts of the two baselines, 20 to 26 July 2026](docs/images/baseline-week.png)
+![Line chart of the actual hourly load and the day-ahead forecasts of the two baselines, 20 to 26 July 2026](docs/reports/figures/sample-week.png)
 
 *The yardstick in one summer week. Both baselines are issued at 14:00 the day before:
 `SeasonalNaive(24)` repeats the same hour of the day before (of two days before, for the hours not
@@ -66,9 +83,10 @@ uv run dfwload download
 uv run dfwload build
 ```
 
-`uv run pytest` runs the tests: with the data, 868 tests pass and 1 is skipped until EIA's files
-are in `data/raw/eia` too (then all 869 pass); without `data/processed`, 813 pass and 56 are
-skipped. GitHub runs lint and those 813 on every push. `uv run jupyter lab` opens JupyterLab: start with `notebooks/01_starter.ipynb`.
+`uv run pytest` runs the tests: with the data, 916 tests pass and 4 are skipped until EIA's files
+are in `data/raw/eia` too (then all 920 pass); without any data, 861 pass and 59 are skipped. GitHub
+runs lint and those 861 on every push. `uv run jupyter lab` opens JupyterLab: start with
+`notebooks/01_starter.ipynb`.
 [DETAILS.md](DETAILS.md#getting-started) has the full instructions.
 
 ## Known limits

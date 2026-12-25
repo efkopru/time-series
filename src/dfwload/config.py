@@ -73,6 +73,15 @@ EVENTS_CSV = REFERENCE_DIR / "events.csv"
 # carry no sources_disagree code (build._after_the_comparison).
 ARCHIVE_VS_OPERATIONAL_CSV = REFERENCE_DIR / "archive_vs_operational_daily.csv"
 
+# What GitHub Pages serves, all of it in version control. docs/index.html, the map of
+# the counties, is edited by hand. `uv run dfwload report` (report.py) writes the rest
+# of what is named here: the files in docs/reports, and the data block, and nothing
+# else, of the results map.
+DOCS_DIR = PROJECT_ROOT / "docs"
+COUNTY_MAP_HTML = DOCS_DIR / "index.html"
+RESULTS_MAP_HTML = DOCS_DIR / "results.html"
+REPORTS_DIR = DOCS_DIR / "reports"
+
 # --- study window ------------------------------------------------------------
 # US Central time, under its name in the IANA time-zone database: 6 hours behind
 # UTC in winter and 5 in summer (daylight saving). ERCOT labels its hours in it.

@@ -358,6 +358,9 @@
   /* under the map: how to use it, and the legend */
   .plate-foot { border-top: 1px solid var(--border); padding: 10px 16px 15px; }
   .hint { font-size: 12px; color: var(--ink-2); line-height: 1.45; }
+  .hint.more { margin: 5px 0 1px; font-size: 13.5px; }
+  .hint.more a { color: var(--ink); text-decoration-color: var(--axis); text-underline-offset: 3px; }
+  .hint.more a:hover { text-decoration-color: currentColor; }
   .legend { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr) minmax(0, 1fr); gap: 10px 22px;
     margin-top: 12px; font-size: 12px; color: var(--ink-2); }
   .lg-title { color: var(--ink); font-weight: 650; font-size: 12px; margin-bottom: 5px; }
@@ -585,6 +588,7 @@
     <p class="deck">Each Texas county is drawn in the weather zone where ERCOT&rsquo;s ZIP-code table puts
       most of its land. The project&rsquo;s target is North Central&rsquo;s hourly load; its weather is ERA5
       at the 2020 centres of population of the four <span class="nw">Dallas-Fort Worth</span> counties outlined.</p>
+    <p class="hint more"><a href="results.html">Results map: how predictable the load of each zone is</a></p>
     <p class="hint">Not affiliated with or endorsed by ERCOT or any other data provider.</p>
   </header>
 

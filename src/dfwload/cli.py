@@ -3,6 +3,7 @@
     uv run dfwload download [--years 2012-2026] [--only ercot|weather|census|eia] [--force]
     uv run dfwload build
     uv run dfwload compare [--from-table] [--write [--force]]
+    uv run dfwload report [--no-pdf]
 
 `download` fills data/raw from the sources and `build` turns data/raw into the
 parquet files in data/processed. They are separate steps on purpose: the build
@@ -15,12 +16,17 @@ again, from data/raw (or, with --from-table, from the daily table's own ratio
 column), and says how it differs from the two files in reference/. It contacts
 no site either, and changes nothing unless --write is given.
 
+`report` scores the two baselines in all eight weather zones and makes the
+report in docs/reports, its PDFs and the data of the results map
+(docs/results.html). It needs the output of `build` and EIA's files, and
+contacts no site.
+
 How it is run: pyproject.toml names `main` below as the script `dfwload`
 ([project.scripts]), so `uv run dfwload ...` calls it, and what it returns is
 the exit code of the command. This module reads and writes no file itself. It
-reads the command line, calls download.download_all, build.build_all or
-compare.compare, whose module docstrings say what each reads and writes, and
-turns the outcome into an exit code:
+reads the command line, calls download.download_all, build.build_all,
+compare.compare or report.make_report, whose module docstrings say what each
+reads and writes, and turns the outcome into an exit code:
 
     0    the command did its work
     1    a problem that the command reported, in a message on stderr that
@@ -37,7 +43,7 @@ DETAILS.md describes the commands under "Getting and refreshing the data", the
 exit codes under "When a site says no", and what an interrupted command leaves
 behind under "Interrupting a command". The tests call `main` as a function:
 tests/test_build.py for download and build, tests/test_weather.py for download,
-tests/test_compare.py for compare.
+tests/test_compare.py for compare and tests/test_report.py for report.
 """
 
 from __future__ import annotations
@@ -49,7 +55,7 @@ import sys
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
-from dfwload import build, compare, config, download, eia, ercot, population, weather
+from dfwload import build, compare, config, download, eia, ercot, population, results, weather
 
 # Every way the pipeline says "this input is not what I expected". Each carries
 # a message meant to be read, so the command prints it instead of a traceback.
@@ -61,6 +67,7 @@ _EXPECTED_ERRORS = (
     population.PopulationError,
     eia.EIAError,
     compare.CompareError,
+    results.ResultsError,
 )
 # What Ctrl+C leaves behind, and so what to do next, depends on the command.
 # DETAILS.md, "Interrupting a command", quotes these lines word for word and says
@@ -70,6 +77,7 @@ _INTERRUPTED = {
     "to fetch the rest.",
     "build": "interrupted; run `uv run dfwload build` again before using data/processed.",
     "compare": "interrupted; nothing was written.",
+    "report": "interrupted; run `uv run dfwload report` again before using the files in docs.",
 }
 # A write replaces both reference files or neither (see compare._write).
 _INTERRUPTED_WRITE = (
@@ -101,7 +109,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "compare" and args.force and not args.write:
         # Reported by the parser of `compare`, so that the usage line above the error is
-        # that command's, with --write in it, and not the one of the three commands.
+        # that command's, with --write in it, and not the one of all the commands.
         compare_parser.error(
             "--force goes with --write, to write a table shorter than the current one"
         )
@@ -115,6 +123,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             build.build_all()
         elif args.command == "compare":
             compare.compare(from_table=args.from_table, write=args.write, force=args.force)
+        elif args.command == "report":
+            # Imported here: it draws with matplotlib, which the other commands need not load.
+            from dfwload import report
+
+            report.make_report(pdf=not args.no_pdf)
     except _EXPECTED_ERRORS as exc:
         # Any other exception is not one of the pipeline's own reports, so it is not
         # caught: it ends the command with a traceback, and Python itself gives exit code 1.
@@ -187,6 +200,19 @@ def _parser() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser]:
         "--force",
         action="store_true",
         help="with --write: write the new table even if it lacks days of the current one",
+    )
+
+    make = commands.add_parser(
+        "report",
+        help=(
+            "score the baselines in all eight weather zones and make the report, its PDFs and "
+            "the data of the results map in docs (offline)"
+        ),
+    )
+    make.add_argument(
+        "--no-pdf",
+        action="store_true",
+        help="leave the PDFs as they are; printing them needs Microsoft Edge, Chrome or Chromium",
     )
     return parser, check
 

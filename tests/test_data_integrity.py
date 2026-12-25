@@ -29,9 +29,10 @@ cells it is, or how to work it out.
 
 How to run: `uv run pytest tests/test_data_integrity.py` for this file alone.
 The 56 tests that take the fixture load, hourly_weather, people or dataset are
-the ones skipped without data/processed; the README counts them under "Getting
-started". DETAILS.md's sections "What is where", "Time" and "Data quality" describe the
-files, the clock and the quality codes that are checked here.
+the ones skipped without data/processed; the README counts them, with three of
+tests/test_report.py, under "Getting started". DETAILS.md's sections "What is where",
+"Time" and "Data quality" describe the files, the clock and the quality codes that are
+checked here.
 """
 
 from __future__ import annotations

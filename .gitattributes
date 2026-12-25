@@ -4,3 +4,6 @@
 * text=auto eol=lf
 # The reference tables are always text.
 reference/*.csv text eol=lf
+# Never changed on the way in or out, whatever their first bytes look like.
+*.pdf binary
+*.png binary

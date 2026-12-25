@@ -26,10 +26,14 @@ What you get:
   `dfwload.metrics`, `dfwload.baselines`);
 - `notebooks/01_starter.ipynb`: a tour of the data, the baselines scored day-ahead, and staged
   exercises;
-- an interactive map of Texas counties by electricity weather zone, with the four counties, their
-  ERA5 weather cells and the airport weather stations: https://efkopru.github.io/time-series/
-  (`docs/index.html`: one self-contained page, made from the public sources it lists, that works
-  offline unless a basemap is chosen).
+- a final report and a two-page summary of the results so far, each in Markdown and as a PDF
+  (`docs/reports`);
+- two interactive maps, each one self-contained page. The results map shows how far the baselines
+  miss in all eight weather zones, month by month and hour by hour:
+  https://efkopru.github.io/time-series/results.html (`docs/results.html`, works offline). The map
+  of the counties shows which weather zone each one falls in, with the four counties, their ERA5
+  weather cells and the airport weather stations: https://efkopru.github.io/time-series/
+  (`docs/index.html`, works offline unless a basemap is chosen).
 
 ## Getting started
 
@@ -51,9 +55,8 @@ uv sync
 
 A fresh copy has no data: the `data` folder is not in version control. The notebook needs the data,
 so get it before you open the notebook; the next section says how (about 5 minutes; read ERCOT's
-terms first). The tests run either way: with the data, 868 tests pass and 1 is skipped until EIA's
-files are in `data/raw/eia` too (then all 869 pass); without `data/processed`, 813 pass and 56 are
-skipped.
+terms first). The tests run either way: with the data, 916 tests pass and 4 are skipped until EIA's
+files are in `data/raw/eia` too (then all 920 pass); without any data, 861 pass and 59 are skipped.
 
 ```powershell
 uv run pytest
@@ -62,8 +65,9 @@ uv run pytest
 This takes a minute or two on the machine the project was built on. The tests that check the
 processed data files are skipped until `data/processed` exists, and so are those that need years a
 partial build left out. The tests of the rule behind `sources_disagree` read only `reference/`, so
-they always run; the one that checks the daily table against EIA's own files runs once
-`data/raw/eia` holds them (see "Extending the comparison with EIA's data").
+they always run; the one that checks the daily table against EIA's own files, and the three that
+work the published scores out again, run once `data/raw/eia` holds them (see "Extending the
+comparison with EIA's data").
 
 Once you have the data (next section), start JupyterLab:
 
@@ -220,6 +224,25 @@ Run these commands one at a time, never two at once in two terminals: each downl
 `data/raw/manifest.json`, so two at once lose each other's entries, and those files are fetched
 again on the next run.
 
+### Making the report again
+
+```powershell
+uv run dfwload report
+```
+
+It scores both baselines in all eight weather zones over the latest twelve complete months, and
+writes the results into `docs/`: the tables of scores, the graphs, the table in each report, the
+data of the results map and the two PDFs. It needs the output of `build` and EIA's files
+(`uv run dfwload download --only eia`), contacts no site, and takes about half a minute. A file that
+would not change is left alone. The PDFs are printed by Microsoft Edge, Google Chrome or Chromium,
+whichever it finds; the environment variable `DFWLOAD_BROWSER` names another one, and `--no-pdf`
+leaves the PDFs as they are.
+
+The words of the reports and of the map are written by hand. After a refresh that brings a new
+month, the scored year moves and some of their figures with it. Run the command, then
+`uv run pytest tests/test_report.py`: each failure names a sentence whose figure has changed. Mend
+the texts and run the command once more, so that the PDFs follow.
+
 ### When a site says no
 
 The downloader is deliberately tame. It identifies itself as `dfwload-practice/0.1`, pauses
@@ -275,6 +298,9 @@ in but something is left to do by hand (a file in `data/reference_previous/` tha
 replaced, or a `.old` file that could not be deleted), `compare` reports the write first and then
 ends with an error that says what to do, with exit code 1.
 
+`report` prints ``interrupted; run `uv run dfwload report` again before using the files in docs.``
+It writes its files one after the other, so an interruption can leave some of them new and some old.
+
 ## What is where
 
 ```
@@ -286,15 +312,17 @@ data/reference_previous/
                   the two reference files as they were before the last `compare --write`
 reference/        load_quality_flags.csv, archive_vs_operational_daily.csv, events.csv
 notebooks/        01_starter.ipynb
-docs/             index.html, the interactive map at https://efkopru.github.io/time-series/: a
-                  static page, edited by hand since a one-off script that is not in this
-                  repository put its data together on 7 December 2026 from the public files it
-                  lists; images/, the map's link preview and the chart in README.md; and
-                  .nojekyll, which tells GitHub Pages to serve the folder as it is
+docs/             what GitHub Pages serves at https://efkopru.github.io/time-series/:
+                  index.html, the map of the counties: a static page, edited by hand since a
+                  one-off script that is not in this repository put its data together on
+                  7 December 2026 from the public files it lists; results.html, the results map:
+                  written by hand, with a data block that `dfwload report` fills; reports/, see
+                  below; images/, the pictures that links to the two maps show; and .nojekyll,
+                  which tells GitHub Pages to serve the folder as it is
 .github/workflows/
                   checks.yml: lint, and the tests that need no data, on every push
 src/dfwload/      the package: config, download, ercot, eia, weather, population, build,
-                  compare, backtest, metrics, baselines, cli
+                  compare, backtest, metrics, baselines, results, zone_shapes, charts, report, cli
 tests/            unit tests, checks of the reference tables, and data checks that run once
                   data/processed exists
 ```
@@ -464,6 +492,25 @@ before 2021 are not complete: those of 6 January 2014 and 13 August 2019 appear 
 | `kind` | `weather_extreme`, `grid_emergency`, `conservation_appeal`, `storm_outage`, `behaviour`, `astronomical`, `record` or `market_change` |
 | `note` | what happened, in a few factual sentences |
 | `source` | link(s) to the source; several are separated by "; " |
+
+### docs/reports
+
+Made by `uv run dfwload report`, apart from the words of the two reports.
+
+| file | what it holds |
+|---|---|
+| `final-report.md`, `final-report.pdf` | the final report |
+| `summary-report.md`, `summary-report.pdf` | its two-page summary |
+| `zone-scores.csv` | the scores: one row per zone (and the total, `ercot`) and period (`year`, then each month) |
+| `zone-load-by-year.csv` | the mean load of every zone in every calendar year, MW, with the hours it covers |
+| `figures/` | the graphs of both reports |
+| `made.json` | what each PDF was printed from, so that a test can tell when one is out of date |
+
+The columns of `zone-scores.csv`: `hours` scored; `mean_mw`, `peak_mw` and `peak_local`, the mean
+load, the highest hour and its local start; `mae_yesterday_mw`, `mape_yesterday_pct`,
+`mae_last_week_mw` and `mape_last_week_pct`, the errors of `SeasonalNaive(24)` and
+`SeasonalNaive(168)` at a 14:00 origin; and `gap_pct`, the mean gap between ERCOT's two hourly
+series in percent of the archive, over the `gap_hours` in which both have a value.
 
 ## Time
 
@@ -702,6 +749,12 @@ is taken to be day-ahead because ERCOT's system-wide figures in the same files m
 day-ahead error. Their actuals are the operational series, not the archive (in four months scored
 against the archive as well, the MAPE moved by about 0.2 points, either way). And ERCOT forecast
 with real weather forecasts, while a backtest on ERA5 weather has perfect foresight.
+
+The same two baselines, scored the same way in all eight weather zones, are in
+`docs/reports/zone-scores.csv`; the final report and the results map show them. "Yesterday" misses
+by 3.3 % in Far West to 8.2 % in East. Read them beside the gap between ERCOT's two series: it is
+0.9 % in North Central, but 8.2 % in West and 14.9 % in North, more than the baselines miss by
+there. The quality codes describe North Central alone, so no hour is left out of these scores.
 
 The noise floor: ERCOT's two official series for this zone differ by 0.8 to 1.8 percent MAPE in
 ordinary periods, and by 3 to 11 percent in multi-day windows around extreme events. The target
