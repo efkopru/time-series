@@ -1,0 +1,19 @@
+# The reference to this project, in a form that GitHub and reference managers read.
+# CREDITS.md says when it is needed.
+cff-version: 1.2.0
+message: "If you use or copy any part of this project, credit it with this reference."
+type: software
+title: "Hourly electricity load around Dallas-Fort Worth"
+abstract: >-
+  Hourly electricity load of ERCOT's North Central weather zone from 2012 on, with weather, quality
+  codes, a day-ahead backtest and two baselines scored in all eight Texas weather zones.
+authors:
+  - family-names: Kopru
+    given-names: Esad
+    website: "https://www.ekopru.com/"
+version: 0.1.0
+date-released: 2026-12-24
+url: "https://efkopru.github.io/time-series/results.html"
+repository-code: "https://github.com/efkopru/time-series"
+# The code. The documents, graphs and maps are under CC BY 4.0.
+license: MIT

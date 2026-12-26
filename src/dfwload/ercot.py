@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """Read ERCOT's yearly "Native Load" archive files.
 
 One workbook per calendar year, one row per hour, eight weather zones plus the

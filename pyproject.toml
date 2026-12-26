@@ -3,6 +3,9 @@ name = "dfwload"
 version = "0.1.0"
 description = "Practice project: hourly electricity load forecasting for ERCOT's North Central weather zone, around Dallas-Fort Worth"
 readme = "README.md"
+authors = [{ name = "Esad Kopru" }]
+license = "MIT"  # the code; CREDITS.md has the licence of the documents, graphs and maps
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     # data handling
@@ -23,6 +26,10 @@ dependencies = [
     "jupyterlab>=4.6",
     "ipykernel>=7.4",
 ]
+
+[project.urls]
+Homepage = "https://efkopru.github.io/time-series/results.html"
+Repository = "https://github.com/efkopru/time-series"
 
 [project.scripts]
 dfwload = "dfwload.cli:main"

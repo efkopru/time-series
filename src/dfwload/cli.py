@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """Command line for the data pipeline.
 
     uv run dfwload download [--years 2012-2026] [--only ercot|weather|census|eia] [--force]

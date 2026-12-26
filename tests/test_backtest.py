@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """The backtesting harness, checked on synthetic data.
 
 In every frame built here load_mw is simply the row number. Wherever a value turns up,

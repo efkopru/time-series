@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """ERCOT archive files: label rules, time by position, and what gets refused.
 
 The sheets here are synthetic but built the way the real files are written,

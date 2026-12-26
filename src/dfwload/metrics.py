@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """Forecast accuracy: a handful of error measures and a scorer for backtest results.
 
 The measures are plain functions on arrays, small enough to check by hand. Each takes

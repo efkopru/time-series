@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """Shared constants: paths, the four counties, zone names and source URLs.
 
 Every module of the pipeline imports from here, and so does backtest.py, so this
@@ -22,6 +24,16 @@ from dataclasses import dataclass
 from datetime import date
 from fractions import Fraction
 from pathlib import Path
+
+# --- credit ------------------------------------------------------------------
+# Whose work this is and how it may be copied, for the graphs and the PDFs. CREDITS.md has
+# the rules. The documents and the two maps in docs/ say the same, written by hand:
+# tests/test_credits.py holds them all together.
+AUTHOR = "Esad Kopru"
+COPYRIGHT_YEAR = 2026
+CONTENT_LICENCE = "CC BY 4.0"  # of the documents, graphs and maps; the code is under MIT
+CONTENT_LICENCE_URL = "https://creativecommons.org/licenses/by/4.0/"
+PROJECT_URL = "https://github.com/efkopru/time-series"
 
 # --- paths -------------------------------------------------------------------
 # The project root is found from this file (src/dfwload/config.py -> root), which

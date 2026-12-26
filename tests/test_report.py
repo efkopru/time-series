@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """The scores of every weather zone, and the report and the results map made from them.
 
 Three kinds of tests:

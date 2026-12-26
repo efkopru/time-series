@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """The comparison behind sources_disagree: the rule, the two reference files and `compare`.
 
 The rule runs on made-up daily ratios with config's own constants. A ratio of

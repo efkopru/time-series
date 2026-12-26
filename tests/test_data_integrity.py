@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """Checks on the real processed files, against figures from an independent profile of the sources.
 
 Most of these tests read what `uv run dfwload download` and `uv run dfwload build`

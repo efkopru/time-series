@@ -2,6 +2,9 @@
 
 [![checks](https://github.com/efkopru/time-series/actions/workflows/checks.yml/badge.svg)](https://github.com/efkopru/time-series/actions/workflows/checks.yml)
 
+By [Esad Kopru](https://www.ekopru.com/). If you copy or use any part of this project,
+[credit it](#credit-and-reuse).
+
 This project is for practising time-series forecasting on real data. No public source measures
 hourly electricity demand for Dallas, Tarrant, Collin and Denton counties, separately or together.
 The smallest publicly measured area that contains all four is ERCOT's North Central weather zone, so
@@ -14,7 +17,8 @@ harness and the baselines that a model has to beat.
 
 [![Map of Texas by electricity weather zone, shaded by how far a forecast that repeats yesterday's load misses, from 3.3 percent in Far West to 8.2 percent in East](docs/images/results.png)](https://efkopru.github.io/time-series/results.html)
 
-*The picture links to the [interactive results map](https://efkopru.github.io/time-series/results.html).*
+*The picture links to the [interactive results map](https://efkopru.github.io/time-series/results.html).
+Map: Esad Kopru, CC BY 4.0. Data: ERCOT, U.S. Census Bureau.*
 
 ## Results so far
 
@@ -53,7 +57,7 @@ the [scores by zone and month](docs/reports/zone-scores.csv) as a table.
 
 *The yardstick in one summer week. Both baselines are issued at 14:00 the day before:
 `SeasonalNaive(24)` repeats the same hour of the day before (of two days before, for the hours not
-yet known at 14:00), and `SeasonalNaive(168)` the same hour of the week before. Load data: ERCOT.*
+yet known at 14:00), and `SeasonalNaive(168)` the same hour of the week before. Graph: Esad Kopru, CC BY 4.0. Load data: ERCOT.*
 
 ## Getting started
 
@@ -83,9 +87,9 @@ uv run dfwload download
 uv run dfwload build
 ```
 
-`uv run pytest` runs the tests: with the data, 916 tests pass and 4 are skipped until EIA's files
-are in `data/raw/eia` too (then all 920 pass); without any data, 861 pass and 59 are skipped. GitHub
-runs lint and those 861 on every push. `uv run jupyter lab` opens JupyterLab: start with
+`uv run pytest` runs the tests: with the data, 935 tests pass and 4 are skipped until EIA's files
+are in `data/raw/eia` too (then all 939 pass); without any data, 880 pass and 59 are skipped. GitHub
+runs lint and those 880 on every push. `uv run jupyter lab` opens JupyterLab: start with
 `notebooks/01_starter.ipynb`.
 [DETAILS.md](DETAILS.md#getting-started) has the full instructions.
 
@@ -109,10 +113,28 @@ runs lint and those 861 on every push. `uv run jupyter lab` opens JupyterLab: st
   "regions outside the United States of America are restricted" from `*.ercot.com` sites, where the
   downloader gets its files. The downloader has not been tried from outside the US.
 
+## Credit and reuse
+
+Copyright (c) 2026 Esad Kopru. You may copy, share and build on this project, and you must give
+credit when you do:
+
+- **Documents, graphs and maps** are licensed
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/): name Esad Kopru, link to this project
+  and to the licence, and say what you changed.
+- **Code** is under the [MIT licence](LICENSE): every copy keeps its text and the line "Copyright
+  (c) 2026 Esad Kopru".
+
+The reference to use:
+
+> Kopru, Esad (2026). *Hourly electricity load around Dallas-Fort Worth*.
+> https://github.com/efkopru/time-series. Licensed CC BY 4.0.
+
+[CREDITS.md](CREDITS.md) says which file is under which licence, and has the reference for the
+report, for each map and for a single graph.
+
 ## Sources, licences and attribution
 
-The code, tests, documents and the project's own text in `reference/` are under the MIT licence
-(`LICENSE`); that licence covers none of the data. Open-Meteo's free API, which the downloader
+The two licences above cover none of the data. Open-Meteo's free API, which the downloader
 uses, is for non-commercial use only (https://open-meteo.com/en/terms). This project is not
 affiliated with or endorsed by ERCOT or any other data provider; their names are used only to say
 where the data comes from.

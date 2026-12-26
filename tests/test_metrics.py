@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """The accuracy measures, checked against numbers worked out by hand.
 
 What is pinned: dfwload.metrics, that is the plain measures (mae, rmse, mape, bias,

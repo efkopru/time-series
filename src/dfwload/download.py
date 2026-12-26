@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """Fetch the raw files: ERCOT load archives, Open-Meteo weather, Census population, EIA-930.
 
 Every file is stored as the server sent it, under data/raw:

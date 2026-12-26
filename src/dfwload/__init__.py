@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """dfwload: data pipeline and backtesting harness for a DFW electricity demand practice project.
 
 The modules of the pipeline. Its steps are the commands of cli.py, and DETAILS.md is the

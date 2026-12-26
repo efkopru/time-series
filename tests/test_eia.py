@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """EIA-930 half-year files: reading North Central, what gets refused, the file list, the folder.
 
 The files here are synthetic but written the way EIA writes them: a quoted header,

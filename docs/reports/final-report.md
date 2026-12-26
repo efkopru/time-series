@@ -1,10 +1,12 @@
 # Hourly electricity load around Dallas-Fort Worth
 
-**Final report, 24 December 2026.** It covers the data, the test method and the two simple forecasts
-that set the yardstick. No forecasting model has been built yet.
+**Final report, by [Esad Kopru](https://www.ekopru.com/), 24 December 2026.** It covers the data, the
+test method and the two simple forecasts that set the yardstick. No forecasting model has been built
+yet.
 
 Interactive results map: https://efkopru.github.io/time-series/results.html. Code, tests and data
-notes: https://github.com/efkopru/time-series.
+notes: https://github.com/efkopru/time-series. If you copy from this
+report, credit it: see section 13.
 
 ## In short
 
@@ -250,5 +252,24 @@ the data, the rules behind the quality codes and the test in depth.
   population, county outlines of 2025, and the 2020 ZCTA-to-county relationship file. The zone of
   each county comes from ERCOT's ZIP-code-to-weather-zone table.
 
-The code and this text are under the MIT licence; the data keep their sources' terms. This project
-is independent: it is not affiliated with or endorsed by ERCOT or any other data provider.
+The data keep their sources' terms. This project is independent: it is not affiliated with or
+endorsed by ERCOT or any other data provider.
+
+## 13. Credit and reuse
+
+Copyright 2026 Esad Kopru. The text, graphs and tables of this report are licensed
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). You may copy, share and adapt them, but
+you must name Esad Kopru, link to the project and to the licence, and say what you changed. The
+reference to use:
+
+> Kopru, Esad (2026). *Hourly electricity load around Dallas-Fort Worth: final report*.
+> https://efkopru.github.io/time-series/reports/final-report.pdf. Licensed CC BY 4.0.
+
+Under a single graph, with the source of its data:
+
+> Graph: Esad Kopru, CC BY 4.0, https://github.com/efkopru/time-series. Data: ERCOT.
+
+The project's code is under the MIT licence: every copy keeps the licence and the line "Copyright (c)
+2026 Esad Kopru".
+[CREDITS.md](https://github.com/efkopru/time-series/blob/main/CREDITS.md) covers every part of the
+project.

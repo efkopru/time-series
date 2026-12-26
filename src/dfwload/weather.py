@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """Read Open-Meteo's ERA5 answers: one JSON file per year, four county points.
 
 ERA5 is a reanalysis: a weather model re-run over the past with observations

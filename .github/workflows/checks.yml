@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
+
 # Lint and tests on every push to main and every pull request. A fresh copy has no data, so the
 # tests that read data/ are skipped here; they run on a computer that has downloaded and built it.
 name: checks

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """Score the two naive baselines in all eight of ERCOT's weather zones.
 
 The build writes the hourly load of every weather zone, not only North Central's, so the

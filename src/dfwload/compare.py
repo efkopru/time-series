@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """Work out the comparison behind the quality code sources_disagree again, and say what changed.
 
 Two reference files hold the comparison of ERCOT's settled archive (the target)

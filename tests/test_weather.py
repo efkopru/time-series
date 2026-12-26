@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """Open-Meteo answers: parsing, the unpublished tail, the hour-start alignment, downloading.
 
 The answers here are synthetic but shaped like the real ones: a list of four

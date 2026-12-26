@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """County population from two Census Bureau files.
 
 The Census Bureau estimates the resident population of every county for 1 July

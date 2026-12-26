@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """The graphs of the report, drawn with matplotlib.
 
 Each function draws one figure and returns it; FIGURES names them in the order in which the
@@ -13,6 +15,9 @@ everywhere.
 
 Weather data in the figures: Open-Meteo.com, CC BY 4.0. The report credits it under each
 figure that shows weather.
+
+A graph is often copied without its page, so with_credit writes under each one whose graph it
+is, its licence and whose data it shows.
 """
 
 from __future__ import annotations
@@ -31,6 +36,7 @@ from matplotlib.patches import FancyArrowPatch, Patch, PathPatch, Rectangle
 from matplotlib.path import Path as Outline
 from matplotlib.patheffects import withStroke
 from matplotlib.ticker import FuncFormatter, MultipleLocator
+from matplotlib.transforms import Bbox
 
 from dfwload import config
 from dfwload.results import WHOLE_YEAR, ZONE_NAMES, percent, whole
@@ -84,6 +90,11 @@ STYLE: dict[str, object] = {
     "svg.fonttype": "path",
     "svg.hashsalt": "dfwload",
 }
+CREDIT = (
+    f"\N{COPYRIGHT SIGN} {config.COPYRIGHT_YEAR} {config.AUTHOR}, {config.CONTENT_LICENCE}, "
+    f"{config.PROJECT_URL.removeprefix('https://')}"
+)
+CREDIT_STRIP = 0.2  # inches, below each graph
 _THOUSANDS = FuncFormatter(lambda value, _: f"{value / 1000:g}K" if value else "0")
 _PERCENT = FuncFormatter(lambda value, _: f"{value:g}%")
 
@@ -107,6 +118,17 @@ class Tables:
         """One score of the eight zones by month: a row per zone, a column per month."""
         months = self.scores[self.scores["period"] != WHOLE_YEAR]
         return months.pivot(index="zone", columns="period", values=column).loc[list(config.ZONES)]
+
+
+def with_credit(fig: Figure, name: str) -> Bbox:
+    """Write the credit line below a graph; return the area to save, in inches.
+
+    The line stands in a strip of its own under the figure, so nothing in the graph moves.
+    """
+    width, height = fig.get_size_inches()
+    line = f"{CREDIT}. Data: {DATA_FROM[name]}" if DATA_FROM[name] else CREDIT
+    fig.text(0.06 / width, -0.09 / height, line, size=6.5, color=MUTED, va="center")
+    return Bbox.from_extents(0, -CREDIT_STRIP, width, height)
 
 
 def error_class(value: float) -> int:
@@ -161,6 +183,8 @@ def link_preview(tables: Tables) -> Figure:
         "North Central, around Dallas-Fort Worth.",
         color="#3a3a3a", size=19, va="top", linespacing=1.45,
     )  # fmt: skip
+    fig.text(0.045, 0.075, CREDIT, color=MUTED, size=11.5)
+    fig.text(0.045, 0.04, f"Data: {DATA_FROM['zone-map']}", color=MUTED, size=11.5)
     return fig
 
 
@@ -398,7 +422,7 @@ def sample_week(tables: Tables) -> Figure:
                                                f"{mdates.num2date(x).day}"))  # fmt: skip
     ax.set_xlim(wall[0], wall[-1] + pd.Timedelta(hours=1))
     handles, labels = ax.get_legend_handles_labels()
-    fig.legend(handles[::-1], labels[::-1], loc="outside lower center", ncols=3)
+    ax.legend(handles[::-1], labels[::-1], loc="upper center", bbox_to_anchor=(0.5, -0.09), ncols=3)
     return fig
 
 
@@ -638,6 +662,25 @@ FIGURES: dict[str, Callable[[Tables], Figure]] = {
     "swing-and-error": swing_and_error,
     "two-series-gap": two_series_gap,
     "growth-by-zone": growth_by_zone,
+}
+
+# Whose data each graph shows; the drawing of the test shows none.
+_ERCOT, _EIA = "ERCOT", "U.S. Energy Information Administration"
+_WEATHER = "Open-Meteo.com (CC BY 4.0)"
+DATA_FROM: dict[str, str] = {
+    "zone-map": f"{_ERCOT}, U.S. Census Bureau",
+    "load-since-2012": _ERCOT,
+    "load-vs-temperature": f"{_ERCOT}, {_WEATHER}",
+    "february-2021": f"{_ERCOT}, {_WEATHER}",
+    "day-ahead-test": "",
+    "sample-week": _ERCOT,
+    "error-by-month": _ERCOT,
+    "yardsticks": f"{_ERCOT}, {_EIA}",
+    "zones-ranked": _ERCOT,
+    "zones-by-month": _ERCOT,
+    "swing-and-error": _ERCOT,
+    "two-series-gap": f"{_ERCOT}, {_EIA}",
+    "growth-by-zone": _ERCOT,
 }
 
 

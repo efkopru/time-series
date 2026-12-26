@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """The seasonal naive baseline, checked on synthetic data.
 
 Unless a test says otherwise load_mw is the row number, so a forecast names the row it

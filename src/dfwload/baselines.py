@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """Baselines: forecasts so simple that a real model has to beat them to earn its keep.
 
 Electricity load repeats itself. Tomorrow at 17:00 looks a lot like today at 17:00, and

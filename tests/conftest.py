@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """What every test runs under: no test may reach the network.
 
 pytest reads a file of this name before the test files of its folder, without being told

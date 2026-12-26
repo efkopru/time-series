@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """Make the report: the scores of every zone, the graphs, the PDFs and the results map's data.
 
 `uv run dfwload report` calls make_report. It scores the two baselines in all eight weather
@@ -24,6 +26,9 @@ It reads data/processed (made by `uv run dfwload build`), EIA's files in data/ra
 contacts no site. A file whose content would not change is left alone, and a PDF is only
 printed again when its Markdown, a graph in it or the print style has changed: a browser
 writes the date into every PDF, so each print is a new file.
+
+Every graph, every page of a PDF and the properties of both kinds of file name the author and
+the licence (config.py, "credit"; CREDITS.md has the rules).
 
 The PDFs need a Chromium browser: Microsoft Edge, Google Chrome or Chromium, found in the
 usual places or named by the environment variable DFWLOAD_BROWSER. It runs without a
@@ -97,11 +102,10 @@ _BROWSER_SWITCHES = (
 
 PRINT_STYLE = """
 @page { size: Letter; margin: 17mm 18mm 19mm;
-  @bottom-left { content: "Hourly electricity load around Dallas-Fort Worth";
+  @bottom-left { content: "(credit). Hourly electricity load around Dallas-Fort Worth";
     font: 8pt "Segoe UI", Arial, sans-serif; color: #666666; }
   @bottom-right { content: counter(page) " / " counter(pages);
     font: 8pt "Segoe UI", Arial, sans-serif; color: #666666; } }
-@page :first { @bottom-left { content: ""; } }
 * { box-sizing: border-box; }
 html { font: 10pt/1.5 "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   color: #191919; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -124,9 +128,12 @@ td { vertical-align: top; padding: 1.1mm 2mm 1.1mm 0; border-bottom: 0.4pt solid
 th:last-child, td:last-child { padding-right: 0; }
 th + th, td + td { padding-left: 2mm; }
 code { font-family: Consolas, "SFMono-Regular", Menlo, monospace; font-size: 0.92em; }
+blockquote { margin: 0 0 3mm; padding-left: 4mm; border-left: 2pt solid #c2c2c2;
+  break-inside: avoid; }
+blockquote p { margin: 0; }
 pre { background: #f5f5f3; padding: 2.5mm 3mm; margin: 0 0 3mm; break-inside: avoid; }
 a { color: #1757ac; text-decoration: none; overflow-wrap: anywhere; }
-img.zone-map { width: 68%; margin: 0 auto; }
+img.zone-map { width: 62%; margin: 0 auto; }
 /* the summary: the same on two pages */
 .summary-report h1 { font-size: 20pt; }
 .summary-report p { margin-bottom: 2mm; }
@@ -134,9 +141,22 @@ img.zone-map { width: 68%; margin: 0 auto; }
 .summary-report figure { margin: 3mm 0 3.5mm; }
 .summary-report table { margin: 0 0 3mm; }
 .summary-report th, .summary-report td { padding-top: 0.75mm; padding-bottom: 0.75mm; }
-.summary-report img.zone-map { width: 62%; }
-.summary-report img.zones-by-month { width: 92%; margin: 0 auto; }
-"""
+.summary-report img.zones-by-month { width: 80%; margin: 0 auto; }
+.summary-report img.yardsticks { width: 86%; margin: 0 auto; }
+""".replace(
+    # \a9 is the copyright sign in CSS; the first space after it only ends the code
+    "(credit)",
+    rf"\a9  {config.COPYRIGHT_YEAR} {config.AUTHOR}, {config.CONTENT_LICENCE}",
+)
+
+# The properties of every PNG. Nothing shows them, but they stay with the file.
+PICTURE_PROPERTIES = {
+    "Software": None,
+    "Author": config.AUTHOR,
+    "Copyright": f"Copyright (c) {config.COPYRIGHT_YEAR} {config.AUTHOR}. "
+    f"{config.CONTENT_LICENCE}, {config.CONTENT_LICENCE_URL}",
+    "Source": config.PROJECT_URL,
+}
 
 
 def make_report(*, pdf: bool = True) -> None:
@@ -340,14 +360,18 @@ def _draw(tables: charts.Tables) -> dict[str, bytes]:
     with rc_context(charts.STYLE):
         for name, draw in charts.FIGURES.items():
             figure = draw(tables)
-            png, svg = BytesIO(), BytesIO()
-            figure.savefig(png, format="png", dpi=200, metadata={"Software": None})
-            figure.savefig(svg, format="svg", metadata={"Date": None, "Creator": None})
+            png, svg, area = BytesIO(), BytesIO(), charts.with_credit(figure, name)
+            figure.savefig(
+                png, format="png", dpi=200, bbox_inches=area, metadata=PICTURE_PROPERTIES
+            )
+            figure.savefig(
+                svg, format="svg", bbox_inches=area, metadata={"Date": None, "Creator": None}
+            )
             _write(FIGURES_DIR / f"{name}.png", png.getvalue())
             drawings[name] = svg.getvalue()
         card = BytesIO()
         charts.link_preview(tables).savefig(
-            card, format="png", dpi=100, metadata={"Software": None}
+            card, format="png", dpi=100, metadata=PICTURE_PROPERTIES
         )
         _write(LINK_PICTURE, card.getvalue())
     return drawings
@@ -425,7 +449,7 @@ def _printed(browser: Path, page: str, name: str) -> bytes:
             raise ResultsError(f"{browser} could not print {name}.pdf ({exc})") from exc
         if not printed.is_file() or not printed.read_bytes().startswith(b"%PDF-"):
             raise ResultsError(f"{browser} printed no {name}.pdf; try DFWLOAD_BROWSER or --no-pdf")
-        return with_single_bookmarks(printed.read_bytes())
+        return with_author(with_single_bookmarks(printed.read_bytes()))
 
 
 def with_single_bookmarks(pdf: bytes) -> bytes:
@@ -444,6 +468,24 @@ def with_single_bookmarks(pdf: bytes) -> bytes:
         return match[1] + text[:half] + b" " * half + b")"
 
     return re.sub(rb"(/Title ?\()((?:[^()\\]|\\.)*)\)", once, pdf)
+
+
+def with_author(pdf: bytes) -> bytes:
+    """The PDF with its author and licence among its properties.
+
+    A browser cannot set them, but it leaves its own long name there as the creator. They go
+    in its place, filled up with spaces, so again no byte moves.
+    """
+    properties = (
+        f"/Author ({config.AUTHOR}) /Subject (Copyright {config.COPYRIGHT_YEAR} {config.AUTHOR}, "
+        f"{config.CONTENT_LICENCE}, {config.PROJECT_URL})"
+    ).encode("ascii")
+
+    def credit(match: re.Match[bytes]) -> bytes:
+        room = len(match[0])
+        return properties.ljust(room) if len(properties) <= room else match[0]
+
+    return re.sub(rb"/Creator \((?:[^()\\]|\\.)*\)", credit, pdf, count=1)
 
 
 def _browser() -> Path:

@@ -1,7 +1,8 @@
 # Electricity load around Dallas-Fort Worth: a summary
 
-**24 December 2026.** The two-page version of the [final report](final-report.pdf). It covers the
-data and the yardstick; no forecasting model has been built yet.
+**By [Esad Kopru](https://www.ekopru.com/), 24 December 2026.** The two-page version of the
+[final report](final-report.pdf). It covers the data and the yardstick; no forecasting model has been
+built yet.
 
 **The question.** How much electricity will the area around Dallas-Fort Worth use tomorrow, hour by
 hour? No public source measures that for its four main counties, so the project studies North
@@ -24,6 +25,8 @@ copying yesterday's load or last week's. The score is the mean miss, in percent 
 - ERCOT publishes two hourly series for every zone. They differ least in North Central, by
   0.9 percent. In North and West they differ by more than the forecasts miss, so the scores there
   say little.
+
+**What comes next.** The first forecasting model, scored on the same 365 days.
 
 ![Map of Texas by electricity weather zone, shaded by how far a forecast that repeats yesterday's load misses](figures/zone-map.png)
 
@@ -56,11 +59,14 @@ Outlines: U.S. Census Bureau.*
 *Figure 3. The yardsticks for North Central. ERCOT's forecast covers another period (January to
 November 2025) and is scored against its other series, so that comparison is rough.*
 
-**What comes next.** The first forecasting model, scored on the same 365 days.
-
 **Sources.** Load: ERCOT hourly load archive. Second series: U.S. Energy Information Administration
-(Dec 2026), EIA-930. Weather: Weather data by [Open-Meteo.com](https://open-meteo.com/),
+(Dec 2026), EIA-930. [Weather data by Open-Meteo.com](https://open-meteo.com/),
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), from the ERA5 reanalysis; averaged here
 over the four counties with population weights. Population and outlines: U.S. Census Bureau. The
-project is independent: it is not affiliated with or endorsed by ERCOT or any other data provider.
+project is not affiliated with or endorsed by ERCOT or any other data provider.
 Code and full details: https://github.com/efkopru/time-series.
+
+**Credit.** Copyright 2026 Esad Kopru, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). If
+you copy or adapt any of it, name Esad Kopru, link to the project and the licence, and say what you
+changed. Reference: Kopru, Esad (2026). *Electricity load around Dallas-Fort Worth: a
+summary*. https://efkopru.github.io/time-series/reports/summary-report.pdf. Licensed CC BY 4.0.

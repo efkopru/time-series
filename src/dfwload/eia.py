@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """Read EIA's half-year EIA-930 files: ERCOT's operational series for North Central.
 
 EIA republishes the hourly demand that each US balancing authority reports, and

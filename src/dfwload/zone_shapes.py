@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """The outlines of the weather zones, for the results map and for the maps in the report.
 
 docs/index.html, the map of the counties, carries the outline of every Texas county (the

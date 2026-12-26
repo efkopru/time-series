@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """Building the processed tables: quality flags, population weights, the hourly dataset.
 
 Small hand-made inputs throughout, so every expected number can be checked in

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """Fetching EIA's half-year files: the client's gzip path, what is kept and what is refused.
 
 Nothing here touches the network. The client runs on a fake site whose answers pass

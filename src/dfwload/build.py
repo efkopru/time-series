@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """Turn the raw downloads into the four processed parquet files.
 
     data/raw/ercot/<year>/...      ->  load_hourly.parquet

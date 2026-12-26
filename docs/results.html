@@ -5,6 +5,11 @@
   library, no font, no image, and nothing is fetched, so it works offline.
   `uv run dfwload report` writes the JSON of the data block (id="data") and nothing else here;
   src/dfwload/report.py says what is in it. Everything else is edited by hand.
+
+  Copyright (c) 2026 Esad Kopru. The text, the map and the charts: CC BY 4.0
+  (https://creativecommons.org/licenses/by/4.0/): name Esad Kopru, link to the page and to the
+  licence, and say what you changed. The code: MIT licence (the file LICENSE of the project); every
+  copy keeps this line and the licence. CREDITS.md of the project has the details.
 -->
 <html lang="en">
 <head>
@@ -23,6 +28,9 @@
 </script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="An interactive map: how far two simple day-ahead forecasts miss the electricity load in each of Texas's eight electricity weather zones, month by month.">
+<meta name="author" content="Esad Kopru">
+<link rel="author" href="https://www.ekopru.com/">
+<link rel="license" href="https://creativecommons.org/licenses/by/4.0/">
 <link rel="canonical" href="https://efkopru.github.io/time-series/results.html">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://efkopru.github.io/time-series/results.html">
@@ -107,6 +115,17 @@
   :root[data-theme="light"] .theme-switch [data-choice="light"],
   :root[data-theme="dark"] .theme-switch [data-choice="dark"] {
     background: var(--grid); color: var(--ink); box-shadow: inset 0 0 0 1px var(--border); }
+
+  /* whose work this is: under the title, under the map, and at the foot with the reference to copy */
+  .by { font-size: 13.5px; line-height: 1.5; color: var(--ink-2); margin: 0 0 8px; }
+  .by a { color: var(--ink); font-weight: 600; }
+  .map-credit { font-size: 11.5px; line-height: 1.45; color: var(--ink-2); margin: 8px 0 0; }
+  .credit { margin-top: 18px; padding: 0 2px; max-width: 1010px; font-size: 13px; line-height: 1.6; color: var(--deck); }
+  .credit p { margin: 0; } .credit p + p { margin-top: 6px; }
+  .credit b { color: var(--ink); }
+  .credit a { color: inherit; text-decoration-color: var(--axis); text-underline-offset: 3px; }
+  .credit a:hover { text-decoration-color: currentColor; }
+  .credit .ref { color: var(--ink); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
 
   /* the one row of choices, above everything it changes */
   .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 26px; margin-top: 18px; padding: 11px 14px 12px; }
@@ -269,6 +288,7 @@
       </div>
     </div>
     <h1>How predictable is electricity load across Texas?</h1>
+    <p class="by">By <a rel="author" href="https://www.ekopru.com/">Esad Kopru</a></p>
     <p class="deck">Two simple forecasts, tested on every day of the year to <span id="d-last">31 October
       2026</span>: repeat yesterday&rsquo;s load, or repeat last week&rsquo;s. Repeating yesterday misses by
       <b id="d-easy">3.3%</b> in Far West, but by <b id="d-own">8.0%</b> in North Central, the zone around
@@ -304,6 +324,8 @@
       <p class="sub" id="map-sub"></p>
       <svg id="map" role="group" aria-label="Map of Texas by electricity weather zone. Each zone is a button that shows its results."></svg>
       <div class="legend" id="legend"></div>
+      <p class="map-credit">Map: Esad Kopru, CC BY 4.0. Data: ERCOT, U.S. Energy Information Administration, U.S.
+        Census Bureau.</p>
     </section>
 
     <aside class="panel card" aria-label="The chosen zone">
@@ -378,11 +400,19 @@
           provider.</p>
         <h3>Make it again</h3>
         <p>One command, <code>uv run dfwload report</code>, works out every score, fills this map and makes the
-          report. <a href="https://github.com/efkopru/time-series">The code</a> is under the MIT licence; the data
-          keep their sources&rsquo; terms.</p>
+          report. <a href="https://github.com/efkopru/time-series">The code and the data notes</a> are on GitHub.</p>
       </div>
     </div>
   </details>
+  <footer class="credit">
+    <p><b>&copy; 2026 Esad Kopru.</b> You may copy or adapt the map, the charts and the text of this page if you name Esad Kopru, link to
+      this page and to the licence, <a rel="license" href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>,
+      and say what you changed. The page&rsquo;s code is under the
+      <a href="https://github.com/efkopru/time-series/blob/main/LICENSE">MIT licence</a>: every copy keeps the
+      licence and the line &ldquo;Copyright (c) 2026 Esad Kopru&rdquo;. The data keep their sources&rsquo; terms.</p>
+    <p>The reference to use: <span class="ref">Kopru, Esad (2026). <cite>How predictable is electricity load across Texas?</cite> Interactive map.
+      https://efkopru.github.io/time-series/results.html. Licensed CC BY 4.0.</span></p>
+  </footer>
   <noscript><p>This map needs JavaScript. The same results are in the
     <a href="reports/final-report.pdf">final report</a> and in <a href="reports/zone-scores.csv">the table of scores</a>.</p></noscript>
   <p class="vh" id="announce" aria-live="polite"></p>

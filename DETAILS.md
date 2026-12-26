@@ -1,7 +1,8 @@
 # Hourly electricity load around Dallas-Fort Worth: a forecasting practice project: full details
 
-This file keeps the project's complete write-up; [README.md](README.md) has the short summary.
-
+By [Esad Kopru](https://www.ekopru.com/). This file keeps the project's complete write-up;
+[README.md](README.md) has the short summary, and [CREDITS.md](CREDITS.md) says how to credit the
+project if you copy or use any part of it.
 
 This project is for practising time-series forecasting on real data. No public source measures
 hourly electricity demand for Dallas, Tarrant, Collin and Denton counties, separately or together.
@@ -55,8 +56,8 @@ uv sync
 
 A fresh copy has no data: the `data` folder is not in version control. The notebook needs the data,
 so get it before you open the notebook; the next section says how (about 5 minutes; read ERCOT's
-terms first). The tests run either way: with the data, 916 tests pass and 4 are skipped until EIA's
-files are in `data/raw/eia` too (then all 920 pass); without any data, 861 pass and 59 are skipped.
+terms first). The tests run either way: with the data, 935 tests pass and 4 are skipped until EIA's
+files are in `data/raw/eia` too (then all 939 pass); without any data, 880 pass and 59 are skipped.
 
 ```powershell
 uv run pytest
@@ -321,6 +322,9 @@ docs/             what GitHub Pages serves at https://efkopru.github.io/time-ser
                   which tells GitHub Pages to serve the folder as it is
 .github/workflows/
                   checks.yml: lint, and the tests that need no data, on every push
+CREDITS.md        how to credit the project, and which licence covers which part
+CITATION.cff      the same reference for programs: GitHub shows it as "Cite this repository"
+LICENSE           the MIT licence, for the code
 src/dfwload/      the package: config, download, ercot, eia, weather, population, build,
                   compare, backtest, metrics, baselines, results, zone_shapes, charts, report, cli
 tests/            unit tests, checks of the reference tables, and data checks that run once
@@ -763,11 +767,22 @@ between two models means little.
 
 ## Sources, licences and attribution
 
-The code, tests and documents in this repository are under the MIT licence (`LICENSE`), and so is
-the project's own text in `reference/`: the notes, and the event table, which names its sources.
-That licence covers none of the data. The files the downloader fetches, the tables made from them,
+Copyright (c) 2026 Esad Kopru. The code and the tests are under the MIT licence (`LICENSE`): every
+copy keeps its text and the copyright line. The documents, the graphs, the two maps and the
+project's own text in `reference/` (the notes, and the event table, which names its sources) are
+licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/): whoever copies or adapts them
+must name Esad Kopru, link to the project and to the licence, and say what was changed. The
+reference to use:
+
+> Kopru, Esad (2026). *Hourly electricity load around Dallas-Fort Worth*.
+> https://github.com/efkopru/time-series. Licensed CC BY 4.0.
+
+[CREDITS.md](CREDITS.md) lists what is under which licence, with a reference for the report, for
+each map and for a single graph.
+
+Neither licence covers the data. The files the downloader fetches, the tables made from them,
 and the figures in `reference/` taken from ERCOT's archive and EIA's files keep their sources'
-terms, set out below; so does the data the map in `docs/` draws, whose sources the map lists.
+terms, set out below; so does the data that the maps in `docs/` draw, whose sources each map lists.
 Open-Meteo's free API, which the downloader uses, is for non-commercial use only, whatever this
 code's licence. This project is not affiliated with or endorsed by ERCOT or any other data
 provider; their names are used only to say where the data comes from.

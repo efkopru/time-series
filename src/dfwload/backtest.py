@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Esad Kopru
+# SPDX-License-Identifier: MIT
 """Rolling-origin backtesting: replay the past without letting the future in.
 
 A backtest answers "how good would my forecasts have been?". It pretends, again and
